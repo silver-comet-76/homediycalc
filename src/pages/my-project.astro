@@ -130,11 +130,13 @@ const crumbs = [{ name: "Home", path: "/" }, { name: "My Project" }];
   <script>
     import {
       PROJECT_BACKUP_MAX_FILE_BYTES,
+      RestoreSession,
       clearProject,
       exportProjectBackup,
       formatProjectAsCsv,
       formatProjectAsText,
       isItemCostPartial,
+      isProjectStorageAvailable,
       itemCostLabel,
       itemNeedsStairRecheck,
       loadProject,
@@ -144,6 +146,7 @@ const crumbs = [{ name: "Home", path: "/" }, { name: "My Project" }];
       removeProjectItem,
       replaceProjectFromBackup,
       saveProject,
+      serializeProject,
       totalProjectCost,
       projectHasCost,
       updateProjectItem,
@@ -166,7 +169,17 @@ const crumbs = [{ name: "Home", path: "/" }, { name: "My Project" }];
     // A validated backup waiting for the user to confirm the restore.
     // Nothing is written to storage until the confirm button is
     // clicked; cancelling leaves the saved project untouched.
+    // pendingBackupSnapshot is the saved project as it was when the
+    // summary was shown: if it changed before confirm (e.g. another
+    // tab edited it), the summary is refreshed and a fresh
+    // confirmation is required instead of overwriting on stale
+    // consent (QA-17CA-03). restoreSession is the generation token
+    // for file selections: only the latest selection's read may
+    // become the pending backup.
     let pendingBackup: ProjectData | null = null;
+    let pendingBackupSnapshot: string | null = null;
+    let pendingBackupGeneration = 0;
+    const restoreSession = new RestoreSession();
 
     function showBackupStatus(message: string, ok: boolean) {
       if (!backupStatusEl) return;
@@ -182,7 +195,19 @@ const crumbs = [{ name: "Home", path: "/" }, { name: "My Project" }];
     function hideBackupConfirm() {
       backupConfirmEl?.classList.add("hidden");
       pendingBackup = null;
+      pendingBackupSnapshot = null;
+      pendingBackupGeneration = 0;
       if (backupFileEl) backupFileEl.value = "";
+    }
+
+    function showRestoreSummary(backup: ProjectData, current: ProjectData) {
+      if (backupSummaryEl) {
+        backupSummaryEl.textContent =
+          current.items.length === 0
+            ? `Backup "${backup.name}" contains ${backup.items.length} item${backup.items.length === 1 ? "" : "s"}. Your current project is empty — restore it now?`
+            : `Backup "${backup.name}" contains ${backup.items.length} item${backup.items.length === 1 ? "" : "s"}. Replace your current project (${current.items.length} item${current.items.length === 1 ? "" : "s"})? This cannot be undone.`;
+      }
+      backupConfirmEl?.classList.remove("hidden");
     }
 
     function money(value: number) {
@@ -192,6 +217,15 @@ const crumbs = [{ name: "Home", path: "/" }, { name: "My Project" }];
     function render() {
       const project = loadProject();
       if (!roomsEl || !emptyEl || !contentEl || !totalEl || !nameEl) return;
+      // Storage blocked (QA-17CA-02): say so plainly instead of
+      // showing an empty project as if nothing was ever saved. The
+      // saved bytes are untouched; only the notice is shown.
+      if (!isProjectStorageAvailable()) {
+        showBackupStatus(
+          "Your browser storage is unavailable — your saved project could not be read. Nothing was changed.",
+          false,
+        );
+      }
       if (project.items.length === 0) {
         emptyEl.hidden = false;
         contentEl.hidden = true;
@@ -455,9 +489,39 @@ const crumbs = [{ name: "Home", path: "/" }, { name: "My Project" }];
     // the stored project document itself, downloaded with a Blob —
     // the same pattern as the CSV handler — and nothing is uploaded
     // anywhere. An empty project still downloads as valid JSON.
+    // Storage is checked first (QA-17CA-02): when the saved project
+    // cannot be read, no fabricated empty backup is offered and no
+    // success is reported. The generated backup is validated before
+    // it is offered (QA-17CA-01): a project that genuinely exceeds a
+    // backup safety limit is never reported as successfully backed
+    // up — the user gets an explicit message and the saved project
+    // is left untouched.
     document.getElementById("project-backup-download")?.addEventListener("click", () => {
+      if (!isProjectStorageAvailable()) {
+        showBackupStatus(
+          "Your browser storage is unavailable — your saved project could not be read, so no backup was downloaded. Your saved project was not changed.",
+          false,
+        );
+        return;
+      }
       const project = loadProject();
       const json = exportProjectBackup(project);
+      const bytes = new TextEncoder().encode(json).length;
+      if (bytes > PROJECT_BACKUP_MAX_FILE_BYTES) {
+        showBackupStatus(
+          "This project is too large to download as a backup (over 5 MB — about the most a browser can store for one site). Your saved project was not changed. To back it up, split it into smaller projects or remove some items, then try again.",
+          false,
+        );
+        return;
+      }
+      const validated = validateProjectBackup(json, bytes);
+      if (!validated.ok) {
+        showBackupStatus(
+          `This project could not be downloaded as a usable backup: ${validated.error} Your saved project was not changed. To back it up, remove some items or shorten very long text, then try again.`,
+          false,
+        );
+        return;
+      }
       const blob = new Blob([json], { type: "application/json;charset=utf-8" });
       const url = URL.createObjectURL(blob);
       const anchor = document.createElement("a");
@@ -488,10 +552,15 @@ const crumbs = [{ name: "Home", path: "/" }, { name: "My Project" }];
     backupFileEl?.addEventListener("change", async () => {
       const file = backupFileEl.files?.[0];
       if (!file) return;
+      // This selection's generation token: only the latest
+      // selection's read may become the pending backup (QA-17CA-03).
+      // An older read completing later — or after Cancel — is stale
+      // and is discarded silently.
+      const generation = restoreSession.beginSelection();
       hideBackupConfirm();
       if (file.size > PROJECT_BACKUP_MAX_FILE_BYTES) {
         showBackupStatus(
-          "That backup file is too large (over 1 MB). Your saved project was not changed.",
+          "That backup file is too large (over 5 MB). Your saved project was not changed.",
           false,
         );
         backupFileEl.value = "";
@@ -501,6 +570,7 @@ const crumbs = [{ name: "Home", path: "/" }, { name: "My Project" }];
       try {
         text = await file.text();
       } catch {
+        if (!restoreSession.isCurrent(generation)) return;
         showBackupStatus(
           "That backup file could not be read. Your saved project was not changed.",
           false,
@@ -508,27 +578,56 @@ const crumbs = [{ name: "Home", path: "/" }, { name: "My Project" }];
         backupFileEl.value = "";
         return;
       }
+      if (!restoreSession.isCurrent(generation)) return;
       const validated = validateProjectBackup(text, file.size);
       if (!validated.ok) {
         showBackupStatus(`${validated.error} Your saved project was not changed.`, false);
         backupFileEl.value = "";
         return;
       }
+      if (!restoreSession.isCurrent(generation)) return;
       pendingBackup = validated.project;
-      const current = loadProject();
-      if (backupSummaryEl) {
-        backupSummaryEl.textContent =
-          current.items.length === 0
-            ? `Backup "${validated.project.name}" contains ${validated.project.items.length} item${validated.project.items.length === 1 ? "" : "s"}. Your current project is empty — restore it now?`
-            : `Backup "${validated.project.name}" contains ${validated.project.items.length} item${validated.project.items.length === 1 ? "" : "s"}. Replace your current project (${current.items.length} item${current.items.length === 1 ? "" : "s"})? This cannot be undone.`;
-      }
+      pendingBackupGeneration = generation;
+      pendingBackupSnapshot = serializeProject(loadProject());
+      showRestoreSummary(validated.project, loadProject());
       hideBackupStatus();
-      backupConfirmEl?.classList.remove("hidden");
     });
 
     document.getElementById("project-backup-confirm-btn")?.addEventListener("click", () => {
       if (!pendingBackup) return;
+      if (!restoreSession.isCurrent(pendingBackupGeneration)) {
+        hideBackupConfirm();
+        showBackupStatus(
+          "That restore is no longer current — please choose the backup file again.",
+          false,
+        );
+        return;
+      }
+      if (!isProjectStorageAvailable()) {
+        hideBackupConfirm();
+        showBackupStatus(
+          "Restore failed — your browser storage is unavailable. Your previous project was kept.",
+          false,
+        );
+        return;
+      }
       const restored = pendingBackup;
+      // The saved project may have changed since the summary was
+      // shown (e.g. another tab edited it): stale consent must not
+      // silently overwrite the new state. Refresh the summary and
+      // require a fresh confirmation instead (QA-17CA-03).
+      if (
+        pendingBackupSnapshot !== null &&
+        serializeProject(loadProject()) !== pendingBackupSnapshot
+      ) {
+        pendingBackupSnapshot = serializeProject(loadProject());
+        showRestoreSummary(restored, loadProject());
+        showBackupStatus(
+          "Your project changed since this backup was prepared. Review the updated summary and confirm again to restore.",
+          false,
+        );
+        return;
+      }
       const replaced = replaceProjectFromBackup(restored);
       hideBackupConfirm();
       if (replaced) {
@@ -546,6 +645,9 @@ const crumbs = [{ name: "Home", path: "/" }, { name: "My Project" }];
     });
 
     document.getElementById("project-backup-cancel-btn")?.addEventListener("click", () => {
+      // Cancelling invalidates every unfinished read, so a slow read
+      // completing afterwards cannot resurrect a confirmation.
+      restoreSession.invalidate();
       hideBackupConfirm();
       showBackupStatus("Restore cancelled — your saved project was not changed.", true);
     });

@@ -463,11 +463,51 @@ export function formatProjectAsCsv(project: ProjectData): string {
   return rows.map((row) => row.map(escapeCsvCell).join(",")).join("\n");
 }
 
+/**
+ * Obtain the browser storage object, or null when storage is not
+ * available. Accessing `localStorage` itself can throw (a
+ * SecurityError when the browser blocks storage, e.g. in a blocked
+ * third-party context), so the access is guarded here — a bare
+ * `typeof localStorage` check outside a try/catch cannot catch that
+ * (QA-17CA-02). Every storage path in this module goes through this
+ * helper, so a blocked store degrades to "unavailable" instead of an
+ * uncaught exception.
+ */
+function getProjectStorage(): Storage | null {
+  try {
+    const storage: unknown = localStorage;
+    if (typeof storage !== "object" || storage === null) return null;
+    return storage as Storage;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * True when the saved project can actually be read from browser
+ * storage. This distinguishes an actually empty project from a
+ * project that cannot be read because storage is unavailable: callers
+ * that must not fabricate an empty backup or overwrite unreadable
+ * data (the backup download and restore-confirm handlers) check this
+ * first instead of trusting loadProject()'s empty result.
+ */
+export function isProjectStorageAvailable(): boolean {
+  const storage = getProjectStorage();
+  if (storage === null) return false;
+  try {
+    storage.getItem(PROJECT_STORAGE_KEY);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 /** Read the saved project from LocalStorage. Empty when nothing is stored. */
 export function loadProject(): ProjectData {
-  if (typeof localStorage === "undefined") return emptyProject();
+  const storage = getProjectStorage();
+  if (storage === null) return emptyProject();
   try {
-    return parseProject(localStorage.getItem(PROJECT_STORAGE_KEY));
+    return parseProject(storage.getItem(PROJECT_STORAGE_KEY));
   } catch {
     return emptyProject();
   }
@@ -475,9 +515,10 @@ export function loadProject(): ProjectData {
 
 /** Persist a whole project to LocalStorage. Never throws. */
 export function saveProject(project: ProjectData): void {
-  if (typeof localStorage === "undefined") return;
+  const storage = getProjectStorage();
+  if (storage === null) return;
   try {
-    localStorage.setItem(PROJECT_STORAGE_KEY, serializeProject(project));
+    storage.setItem(PROJECT_STORAGE_KEY, serializeProject(project));
   } catch {
     // Storage full or unavailable: the page must not crash.
   }
@@ -580,54 +621,89 @@ export function clearProject(): ProjectData {
 // holds, and a restore is that file read back entirely in the browser:
 // no upload, no server, no account, no network request at any point.
 //
-// Restore is deliberately STRICTER than parseProject: parseProject is
-// forgiving by design (corrupt stored data must never crash the page),
-// but a user importing the wrong file must get a visible rejection,
-// not a silently empty project. validateProjectBackup therefore rejects
-// the whole file — leaving the saved project untouched — on malformed
-// JSON, an unsupported schema version, a wrong structure, a non-finite
-// number, an oversized file, too many items, or an over-long field.
-// Restored objects are built field-by-field from a validated allowlist;
-// raw parsed JSON is never merged onto a live object, so a hostile
-// file cannot inject __proto__/constructor/prototype keys or HTML that
-// executes (imported strings are data only — the page renders every
-// project string with textContent, never innerHTML).
+// Restore is deliberately STRICTER than parseProject about shape:
+// parseProject is forgiving by design (corrupt stored data must never
+// crash the page), but a user importing the wrong file must get a
+// visible rejection, not a silently empty project. validateProjectBackup
+// therefore rejects the whole file — leaving the saved project
+// untouched — on malformed JSON, an unsupported schema version, a
+// wrong structure, a non-finite number, an oversized file, or a field
+// beyond the generous caps below. Restored objects are built
+// field-by-field from a validated allowlist; raw parsed JSON is never
+// merged onto a live object, so a hostile file cannot inject
+// __proto__/constructor/prototype keys or HTML that executes (imported
+// strings are data only — the page renders every project string with
+// textContent, never innerHTML).
+//
+// Unknown keys are IGNORED, not rejections: a file that carries extra
+// fields (including __proto__/constructor/prototype) still restores,
+// with the unrecognized fields dropped. Only the file itself can be
+// rejected. That distinction matters: lossless supported project data
+// is never discarded, while unsupported or malicious fields never
+// reach the restored project.
+//
+// Compatibility rule (QA-17CA-01): a backup generated successfully by
+// the application MUST be accepted by its restore validator. The
+// save/edit paths (updateProjectItem, parseProject) place no upper
+// bound on label, room, quantity, cost, line count, or item count, so
+// the per-field caps below are set far above anything those paths can
+// produce, and the file-size cap is the binding resource limit: it
+// matches the typical per-origin LocalStorage quota (~5 MB), so any
+// project the browser could store can also be backed up and restored.
+// The download handler additionally validates the backup it just
+// generated before offering it, so a project that genuinely exceeds a
+// safety limit is never reported as successfully backed up — the user
+// gets an explicit message and the saved project is left untouched.
 
-/** Maximum backup file size in bytes (1 MB — a project is kilobytes). */
-export const PROJECT_BACKUP_MAX_FILE_BYTES = 1_000_000;
+/**
+ * Maximum backup file size in bytes (5 MB — the typical per-origin
+ * LocalStorage quota, so any project the browser could store can also
+ * be backed up and restored).
+ */
+export const PROJECT_BACKUP_MAX_FILE_BYTES = 5_000_000;
 
 /** Maximum number of items in a backup file. */
-export const PROJECT_BACKUP_MAX_ITEMS = 500;
+export const PROJECT_BACKUP_MAX_ITEMS = 10_000;
 
-/** Maximum length of a project name in a backup file (matches the UI maxlength). */
-export const PROJECT_BACKUP_MAX_NAME_LENGTH = 80;
+/** Maximum length of a project name in a backup file. */
+export const PROJECT_BACKUP_MAX_NAME_LENGTH = 1000;
 
 /** Maximum length of an item label in a backup file. */
-export const PROJECT_BACKUP_MAX_LABEL_LENGTH = 200;
+export const PROJECT_BACKUP_MAX_LABEL_LENGTH = 10_000;
 
 /** Maximum length of a room name in a backup file. */
-export const PROJECT_BACKUP_MAX_ROOM_LENGTH = 80;
+export const PROJECT_BACKUP_MAX_ROOM_LENGTH = 1000;
+
+/** Maximum length of an item id in a backup file. */
+export const PROJECT_BACKUP_MAX_ID_LENGTH = 1000;
+
+/** Maximum length of a calculator slug in a backup file. */
+export const PROJECT_BACKUP_MAX_SLUG_LENGTH = 1000;
 
 /** Maximum length of one shopping-list line in a backup file. */
-export const PROJECT_BACKUP_MAX_LINE_LENGTH = 1000;
+export const PROJECT_BACKUP_MAX_LINE_LENGTH = 10_000;
 
 /** Maximum number of shopping-list lines on one item in a backup file. */
-export const PROJECT_BACKUP_MAX_LINES_PER_ITEM = 200;
+export const PROJECT_BACKUP_MAX_LINES_PER_ITEM = 1000;
 
 /** Maximum number of safety warnings on one item in a backup file. */
-export const PROJECT_BACKUP_MAX_WARNINGS_PER_ITEM = 20;
+export const PROJECT_BACKUP_MAX_WARNINGS_PER_ITEM = 100;
 
 /** Maximum length of one safety warning in a backup file. */
-export const PROJECT_BACKUP_MAX_WARNING_LENGTH = 2000;
+export const PROJECT_BACKUP_MAX_WARNING_LENGTH = 10_000;
 
 /** Maximum length of a partial-cost label or detail in a backup file. */
-export const PROJECT_BACKUP_MAX_COST_NOTE_LENGTH = 500;
+export const PROJECT_BACKUP_MAX_COST_NOTE_LENGTH = 10_000;
 
 /** Maximum quantity of one item in a backup file. */
-export const PROJECT_BACKUP_MAX_QUANTITY = 10000;
+export const PROJECT_BACKUP_MAX_QUANTITY = 1_000_000;
 
-/** Maximum unit cost (USD) of one item in a backup file. */
-export const PROJECT_BACKUP_MAX_COST_USD = 1_000_000_000;
+/**
+ * Maximum unit cost (USD) of one item in a backup file: the largest
+ * exactly representable integer, so any finite price the edit path
+ * can save restores.
+ */
+export const PROJECT_BACKUP_MAX_COST_USD = Number.MAX_SAFE_INTEGER;
 
 /** Latest epoch-ms accepted for an item's savedAt (9999-12-31). */
 export const PROJECT_BACKUP_MAX_SAVED_AT_MS = 253402300799999;
@@ -661,7 +737,7 @@ function validateBackupItem(
   if (typeof raw.calculatorSlug !== "string" || raw.calculatorSlug === "") {
     return fail("it has no calculator");
   }
-  if (raw.calculatorSlug.length > PROJECT_BACKUP_MAX_LABEL_LENGTH) {
+  if (raw.calculatorSlug.length > PROJECT_BACKUP_MAX_SLUG_LENGTH) {
     return fail("its calculator name is too long");
   }
   if (typeof raw.label !== "string" || raw.label === "") {
@@ -696,7 +772,9 @@ function validateBackupItem(
       raw.quantity < 1 ||
       raw.quantity > PROJECT_BACKUP_MAX_QUANTITY
     ) {
-      return fail("its quantity is not a whole number between 1 and 10,000");
+      return fail(
+        `its quantity is not a whole number between 1 and ${PROJECT_BACKUP_MAX_QUANTITY.toLocaleString("en-US")}`,
+      );
     }
     quantity = raw.quantity;
   }
@@ -762,10 +840,12 @@ function validateBackupItem(
   if (
     typeof raw.id === "string" &&
     raw.id !== "" &&
-    raw.id.length <= PROJECT_BACKUP_MAX_LABEL_LENGTH
+    raw.id.length <= PROJECT_BACKUP_MAX_ID_LENGTH
   ) {
     id = seenIds.has(raw.id) ? newItemId() : raw.id;
-  } else if (raw.id === undefined) {
+  } else if (raw.id === undefined || raw.id === "") {
+    // Missing (version 1) or empty id, exactly as parseProject
+    // migrates it: the item gains a fresh id instead of being lost.
     id = newItemId();
   } else {
     return fail("its id is not valid text");
@@ -804,7 +884,7 @@ export function validateProjectBackup(text: string, byteLength?: number): Projec
   const bytes = byteLength ?? new TextEncoder().encode(text).length;
   if (bytes > PROJECT_BACKUP_MAX_FILE_BYTES) {
     return backupError(
-      "That backup file is too large (over 1 MB). It may not be a HomeDIYCalc project backup.",
+      "That backup file is too large (over 5 MB). It may not be a HomeDIYCalc project backup.",
     );
   }
   let parsed: unknown;
@@ -874,14 +954,19 @@ export function projectBackupFilename(now: Date = new Date()): string {
 /**
  * Persist a project and verify the write read back identical. Returns
  * false when storage is unavailable or the write did not stick (for
- * example a full quota) — never throws.
+ * example a full quota) — never throws. The current value is read
+ * first: when it cannot be read, nothing is written, so unreadable
+ * bytes are never replaced with a new project that cannot be verified
+ * (QA-17CA-02).
  */
 export function trySaveProject(project: ProjectData): boolean {
-  if (typeof localStorage === "undefined") return false;
+  const storage = getProjectStorage();
+  if (storage === null) return false;
   try {
+    storage.getItem(PROJECT_STORAGE_KEY);
     const serialized = serializeProject(project);
-    localStorage.setItem(PROJECT_STORAGE_KEY, serialized);
-    return localStorage.getItem(PROJECT_STORAGE_KEY) === serialized;
+    storage.setItem(PROJECT_STORAGE_KEY, serialized);
+    return storage.getItem(PROJECT_STORAGE_KEY) === serialized;
   } catch {
     return false;
   }
@@ -891,27 +976,67 @@ export function trySaveProject(project: ProjectData): boolean {
  * Replace the saved project with a validated backup, verifying the
  * write read back identical. On any failure the previous stored value
  * is restored on a best-effort basis, so a quota failure never
- * silently erases the previous project. Returns false when storage is
- * unavailable or the replacement did not stick — never throws.
+ * silently erases the previous project. When the current project
+ * cannot even be read (storage blocked), nothing is written at all —
+ * unreadable bytes are never replaced with a new project. Returns
+ * false when storage is unavailable or the replacement did not stick
+ * — never throws.
  */
 export function replaceProjectFromBackup(project: ProjectData): boolean {
-  if (typeof localStorage === "undefined") return false;
+  const storage = getProjectStorage();
+  if (storage === null) return false;
   let previous: string | null = null;
   try {
-    previous = localStorage.getItem(PROJECT_STORAGE_KEY);
+    previous = storage.getItem(PROJECT_STORAGE_KEY);
   } catch {
+    // The current project cannot be read: do not overwrite bytes we
+    // could not read back (QA-17CA-02).
     return false;
   }
   if (trySaveProject(project)) return true;
   try {
     if (previous === null) {
-      localStorage.removeItem(PROJECT_STORAGE_KEY);
+      storage.removeItem(PROJECT_STORAGE_KEY);
     } else {
-      localStorage.setItem(PROJECT_STORAGE_KEY, previous);
+      storage.setItem(PROJECT_STORAGE_KEY, previous);
     }
   } catch {
     // Best effort only: the original write already failed, so the
     // previous value is most likely still in place.
   }
   return false;
+}
+
+// ---------------------------------------------------------------------------
+// Restore selection sessions (QA-17CA-03).
+// ---------------------------------------------------------------------------
+
+/**
+ * Minimal generation token for restore-file selections. The file read
+ * is asynchronous, so an older selection can complete after a newer
+ * one — or after Cancel. The page takes a token when a file is
+ * chosen (beginSelection) and only lets that token's read become the
+ * pending backup while it is still current (isCurrent); selecting a
+ * new file or cancelling bumps the generation and orphans every
+ * earlier token. Deterministic and DOM-free, so unit tests can drive
+ * the exact orderings without timing.
+ */
+export class RestoreSession {
+  private generation = 0;
+
+  /** Start a new selection; returns its generation token. */
+  beginSelection(): number {
+    this.generation += 1;
+    return this.generation;
+  }
+
+  /** True only for the token of the latest live selection. */
+  isCurrent(token: number): boolean {
+    return token === this.generation;
+  }
+
+  /** Invalidate every pending selection (e.g. Cancel). */
+  invalidate(): void {
+    this.generation += 1;
+  }
 }

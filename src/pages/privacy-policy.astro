@@ -14,7 +14,7 @@ const crumbs = [{ name: "Home", path: "/" }, { name: "Privacy Policy" }];
 >
   <Breadcrumbs items={crumbs} />
   <h1 class="text-3xl font-extrabold tracking-tight text-slate-900 sm:text-4xl">Privacy Policy</h1>
-  <p class="mt-2 text-sm text-slate-500">Last updated: November 30, 2026.</p>
+  <p class="mt-2 text-sm text-slate-500">Last updated: December 1, 2026.</p>
   <div class="mt-6 max-w-3xl space-y-4 text-slate-700">
     <p>
       HomeDIYCalc is a fully static website operated independently by an
@@ -58,6 +58,9 @@ const crumbs = [{ name: "Home", path: "/" }, { name: "Privacy Policy" }];
       anyone else, and there is no account or server that could receive it. The file
       contains your project name, item labels, quantities, and any prices you entered,
       so keep it somewhere safe and delete it after restoring if you share the device.
+      A file that is not a valid HomeDIYCalc backup is refused and your saved project
+      is left unchanged. Fields the app does not recognize are ignored when a backup
+      is restored; only the project data the app supports is kept.
     </p>
     <h2 class="pt-2 text-xl font-bold text-slate-900">4. Cookies and tracking</h2>
     <p>
