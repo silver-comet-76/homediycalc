@@ -570,3 +570,348 @@ export function clearProject(): ProjectData {
   saveProject(project);
   return project;
 }
+
+// ---------------------------------------------------------------------------
+// JSON backup / restore (Phase 17C-A — My Project data portability).
+// ---------------------------------------------------------------------------
+//
+// The stored value is already a complete, self-describing JSON document
+// (serializeProject), so a backup is that document as a file the user
+// holds, and a restore is that file read back entirely in the browser:
+// no upload, no server, no account, no network request at any point.
+//
+// Restore is deliberately STRICTER than parseProject: parseProject is
+// forgiving by design (corrupt stored data must never crash the page),
+// but a user importing the wrong file must get a visible rejection,
+// not a silently empty project. validateProjectBackup therefore rejects
+// the whole file — leaving the saved project untouched — on malformed
+// JSON, an unsupported schema version, a wrong structure, a non-finite
+// number, an oversized file, too many items, or an over-long field.
+// Restored objects are built field-by-field from a validated allowlist;
+// raw parsed JSON is never merged onto a live object, so a hostile
+// file cannot inject __proto__/constructor/prototype keys or HTML that
+// executes (imported strings are data only — the page renders every
+// project string with textContent, never innerHTML).
+
+/** Maximum backup file size in bytes (1 MB — a project is kilobytes). */
+export const PROJECT_BACKUP_MAX_FILE_BYTES = 1_000_000;
+
+/** Maximum number of items in a backup file. */
+export const PROJECT_BACKUP_MAX_ITEMS = 500;
+
+/** Maximum length of a project name in a backup file (matches the UI maxlength). */
+export const PROJECT_BACKUP_MAX_NAME_LENGTH = 80;
+
+/** Maximum length of an item label in a backup file. */
+export const PROJECT_BACKUP_MAX_LABEL_LENGTH = 200;
+
+/** Maximum length of a room name in a backup file. */
+export const PROJECT_BACKUP_MAX_ROOM_LENGTH = 80;
+
+/** Maximum length of one shopping-list line in a backup file. */
+export const PROJECT_BACKUP_MAX_LINE_LENGTH = 1000;
+
+/** Maximum number of shopping-list lines on one item in a backup file. */
+export const PROJECT_BACKUP_MAX_LINES_PER_ITEM = 200;
+
+/** Maximum number of safety warnings on one item in a backup file. */
+export const PROJECT_BACKUP_MAX_WARNINGS_PER_ITEM = 20;
+
+/** Maximum length of one safety warning in a backup file. */
+export const PROJECT_BACKUP_MAX_WARNING_LENGTH = 2000;
+
+/** Maximum length of a partial-cost label or detail in a backup file. */
+export const PROJECT_BACKUP_MAX_COST_NOTE_LENGTH = 500;
+
+/** Maximum quantity of one item in a backup file. */
+export const PROJECT_BACKUP_MAX_QUANTITY = 10000;
+
+/** Maximum unit cost (USD) of one item in a backup file. */
+export const PROJECT_BACKUP_MAX_COST_USD = 1_000_000_000;
+
+/** Latest epoch-ms accepted for an item's savedAt (9999-12-31). */
+export const PROJECT_BACKUP_MAX_SAVED_AT_MS = 253402300799999;
+
+export type ProjectBackupValidation =
+  { ok: true; project: ProjectData } | { ok: false; error: string };
+
+function backupError(message: string): ProjectBackupValidation {
+  return { ok: false, error: message };
+}
+
+/**
+ * Validate one backup item strictly and build it from a validated
+ * allowlist — unknown keys (including __proto__, constructor, and
+ * prototype) are dropped, never copied. Returns an error naming the
+ * item index when the item is malformed; the whole file is then
+ * rejected. Version 1 items (no id/quantity/room) gain defaults,
+ * exactly as parseProject migrates them. Duplicate ids gain a fresh
+ * id so every restored item keeps a stable, unique handle.
+ */
+function validateBackupItem(
+  raw: unknown,
+  index: number,
+  seenIds: Set<string>,
+): { ok: true; item: ProjectItem } | { ok: false; error: string } {
+  const fail = (detail: string) => ({
+    ok: false as const,
+    error: `Item ${index + 1} is invalid: ${detail}.`,
+  });
+  if (!isRecord(raw)) return fail("it is not an object");
+  if (typeof raw.calculatorSlug !== "string" || raw.calculatorSlug === "") {
+    return fail("it has no calculator");
+  }
+  if (raw.calculatorSlug.length > PROJECT_BACKUP_MAX_LABEL_LENGTH) {
+    return fail("its calculator name is too long");
+  }
+  if (typeof raw.label !== "string" || raw.label === "") {
+    return fail("it has no label");
+  }
+  if (raw.label.length > PROJECT_BACKUP_MAX_LABEL_LENGTH) {
+    return fail("its label is too long");
+  }
+  if (!Array.isArray(raw.lines)) return fail("its details are not a list");
+  if (raw.lines.length > PROJECT_BACKUP_MAX_LINES_PER_ITEM) {
+    return fail("it has too many detail lines");
+  }
+  for (const line of raw.lines) {
+    if (typeof line !== "string") return fail("one of its detail lines is not text");
+    if (line.length > PROJECT_BACKUP_MAX_LINE_LENGTH) {
+      return fail("one of its detail lines is too long");
+    }
+  }
+  if (
+    typeof raw.savedAt !== "number" ||
+    !Number.isFinite(raw.savedAt) ||
+    raw.savedAt < 0 ||
+    raw.savedAt > PROJECT_BACKUP_MAX_SAVED_AT_MS
+  ) {
+    return fail("its saved date is missing or invalid");
+  }
+  let quantity = 1;
+  if (raw.quantity !== undefined) {
+    if (
+      typeof raw.quantity !== "number" ||
+      !Number.isInteger(raw.quantity) ||
+      raw.quantity < 1 ||
+      raw.quantity > PROJECT_BACKUP_MAX_QUANTITY
+    ) {
+      return fail("its quantity is not a whole number between 1 and 10,000");
+    }
+    quantity = raw.quantity;
+  }
+  let costUsd: number | undefined;
+  if (raw.costUsd !== undefined) {
+    if (
+      typeof raw.costUsd !== "number" ||
+      !Number.isFinite(raw.costUsd) ||
+      raw.costUsd < 0 ||
+      raw.costUsd > PROJECT_BACKUP_MAX_COST_USD
+    ) {
+      return fail("its cost is not a valid amount");
+    }
+    costUsd = raw.costUsd;
+  }
+  const costPartial = costUsd !== undefined && raw.costPartial === true;
+  let costLabel: string | undefined;
+  let costDetail: string | undefined;
+  if (raw.costLabel !== undefined) {
+    if (typeof raw.costLabel !== "string") return fail("its cost label is not text");
+    if (raw.costLabel.length > PROJECT_BACKUP_MAX_COST_NOTE_LENGTH) {
+      return fail("its cost label is too long");
+    }
+    if (costPartial && raw.costLabel !== "") costLabel = raw.costLabel;
+  }
+  if (raw.costDetail !== undefined) {
+    if (typeof raw.costDetail !== "string") return fail("its cost detail is not text");
+    if (raw.costDetail.length > PROJECT_BACKUP_MAX_COST_NOTE_LENGTH) {
+      return fail("its cost detail is too long");
+    }
+    if (costPartial && raw.costDetail !== "") costDetail = raw.costDetail;
+  }
+  let warnings: string[] | undefined;
+  if (raw.warnings !== undefined) {
+    if (!Array.isArray(raw.warnings)) return fail("its warnings are not a list");
+    if (raw.warnings.length > PROJECT_BACKUP_MAX_WARNINGS_PER_ITEM) {
+      return fail("it has too many warnings");
+    }
+    for (const warning of raw.warnings) {
+      if (typeof warning !== "string" || warning === "") {
+        return fail("one of its warnings is not text");
+      }
+      if (warning.length > PROJECT_BACKUP_MAX_WARNING_LENGTH) {
+        return fail("one of its warnings is too long");
+      }
+    }
+    if (raw.warnings.length > 0) warnings = raw.warnings as string[];
+  }
+  // An unknown or malformed safety-review marker never reads as
+  // reviewed: it normalizes to undefined, exactly as parseProject
+  // handles it (QA-16A-06).
+  const stairSafetyVersion =
+    raw.stairSafetyVersion === STAIR_SAFETY_VERSION ? STAIR_SAFETY_VERSION : undefined;
+  let room = DEFAULT_ROOM;
+  if (raw.room !== undefined) {
+    if (typeof raw.room !== "string") return fail("its room is not text");
+    if (raw.room.length > PROJECT_BACKUP_MAX_ROOM_LENGTH) {
+      return fail("its room name is too long");
+    }
+    if (raw.room !== "") room = raw.room;
+  }
+  let id: string;
+  if (
+    typeof raw.id === "string" &&
+    raw.id !== "" &&
+    raw.id.length <= PROJECT_BACKUP_MAX_LABEL_LENGTH
+  ) {
+    id = seenIds.has(raw.id) ? newItemId() : raw.id;
+  } else if (raw.id === undefined) {
+    id = newItemId();
+  } else {
+    return fail("its id is not valid text");
+  }
+  seenIds.add(id);
+  return {
+    ok: true,
+    item: {
+      id,
+      calculatorSlug: raw.calculatorSlug,
+      label: raw.label,
+      lines: raw.lines as string[],
+      quantity,
+      costUsd,
+      costPartial: costPartial ? true : undefined,
+      costLabel,
+      costDetail,
+      warnings,
+      stairSafetyVersion,
+      room,
+      savedAt: raw.savedAt,
+    },
+  };
+}
+
+/**
+ * Strictly validate backup file text. Returns the restored project on
+ * success, or a short user-facing error on any failure — in which case
+ * the caller must leave the saved project untouched. `byteLength` is
+ * the file's byte size when the caller already knows it (File.size);
+ * otherwise it is measured from the text. Supported versions are 1
+ * and 2, matching parseProject; anything else is rejected as
+ * unsupported instead of silently returning an empty project.
+ */
+export function validateProjectBackup(text: string, byteLength?: number): ProjectBackupValidation {
+  const bytes = byteLength ?? new TextEncoder().encode(text).length;
+  if (bytes > PROJECT_BACKUP_MAX_FILE_BYTES) {
+    return backupError(
+      "That backup file is too large (over 1 MB). It may not be a HomeDIYCalc project backup.",
+    );
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    return backupError("That file is not valid JSON. It may not be a HomeDIYCalc project backup.");
+  }
+  if (!isRecord(parsed)) {
+    return backupError("That file is not a HomeDIYCalc project backup.");
+  }
+  if (parsed.version !== 1 && parsed.version !== PROJECT_SCHEMA_VERSION) {
+    return backupError(
+      "That backup was made by an unsupported version of HomeDIYCalc. Download a fresh backup from the My Project page.",
+    );
+  }
+  if (!Array.isArray(parsed.items)) {
+    return backupError("That file is not a HomeDIYCalc project backup (no item list).");
+  }
+  if (parsed.items.length > PROJECT_BACKUP_MAX_ITEMS) {
+    return backupError(
+      `That backup has too many items (${parsed.items.length}; the limit is ${PROJECT_BACKUP_MAX_ITEMS}).`,
+    );
+  }
+  let name = DEFAULT_PROJECT_NAME;
+  if (parsed.name !== undefined) {
+    if (typeof parsed.name !== "string") {
+      return backupError("That backup's project name is not text.");
+    }
+    if (parsed.name.length > PROJECT_BACKUP_MAX_NAME_LENGTH) {
+      return backupError("That backup's project name is too long.");
+    }
+    if (parsed.name !== "") name = parsed.name;
+  }
+  const seenIds = new Set<string>();
+  const items: ProjectItem[] = [];
+  for (let index = 0; index < parsed.items.length; index++) {
+    const validated = validateBackupItem(parsed.items[index], index, seenIds);
+    if (!validated.ok) return backupError(validated.error);
+    items.push(validated.item);
+  }
+  return { ok: true, project: { version: PROJECT_SCHEMA_VERSION, name, items } };
+}
+
+/**
+ * Serialize a project for backup download. The output is the stored
+ * document itself (schema version included), so a backup made today
+ * restores exactly, including ids, saved dates, partial-cost fields,
+ * warnings, and the Stair safety-review marker. Unicode is preserved
+ * by JSON.stringify; no escaping or transformation is applied.
+ */
+export function exportProjectBackup(project: ProjectData): string {
+  return serializeProject(project);
+}
+
+/**
+ * Predictable, safe backup filename: only lowercase letters, digits,
+ * hyphens, and dots; stamped in UTC so the same project downloaded
+ * twice never silently overwrites the first file in the same minute.
+ */
+export function projectBackupFilename(now: Date = new Date()): string {
+  const pad = (value: number) => String(value).padStart(2, "0");
+  const stamp = `${now.getUTCFullYear()}${pad(now.getUTCMonth() + 1)}${pad(now.getUTCDate())}-${pad(now.getUTCHours())}${pad(now.getUTCMinutes())}${pad(now.getUTCSeconds())}`;
+  return `homediycalc-project-backup-${stamp}.json`;
+}
+
+/**
+ * Persist a project and verify the write read back identical. Returns
+ * false when storage is unavailable or the write did not stick (for
+ * example a full quota) — never throws.
+ */
+export function trySaveProject(project: ProjectData): boolean {
+  if (typeof localStorage === "undefined") return false;
+  try {
+    const serialized = serializeProject(project);
+    localStorage.setItem(PROJECT_STORAGE_KEY, serialized);
+    return localStorage.getItem(PROJECT_STORAGE_KEY) === serialized;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Replace the saved project with a validated backup, verifying the
+ * write read back identical. On any failure the previous stored value
+ * is restored on a best-effort basis, so a quota failure never
+ * silently erases the previous project. Returns false when storage is
+ * unavailable or the replacement did not stick — never throws.
+ */
+export function replaceProjectFromBackup(project: ProjectData): boolean {
+  if (typeof localStorage === "undefined") return false;
+  let previous: string | null = null;
+  try {
+    previous = localStorage.getItem(PROJECT_STORAGE_KEY);
+  } catch {
+    return false;
+  }
+  if (trySaveProject(project)) return true;
+  try {
+    if (previous === null) {
+      localStorage.removeItem(PROJECT_STORAGE_KEY);
+    } else {
+      localStorage.setItem(PROJECT_STORAGE_KEY, previous);
+    }
+  } catch {
+    // Best effort only: the original write already failed, so the
+    // previous value is most likely still in place.
+  }
+  return false;
+}

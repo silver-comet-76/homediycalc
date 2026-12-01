@@ -85,7 +85,7 @@ test("privacy policy distinguishes browser-local processing from hosting and ema
 }) => {
   await page.goto("/privacy-policy/");
   await expect(page.getByRole("heading", { name: "Privacy Policy" })).toBeVisible();
-  await expect(page.getByText("Last updated: November 23, 2026.")).toBeVisible();
+  await expect(page.getByText("Last updated: November 30, 2026.")).toBeVisible();
 
   // Contact email is published and linked.
   const mailto = page.getByRole("link", { name: CONTACT_EMAIL });

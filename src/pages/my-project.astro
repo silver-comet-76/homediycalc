@@ -78,6 +78,42 @@ const crumbs = [{ name: "Home", path: "/" }, { name: "My Project" }];
       </p>
     </div>
 
+    <h2 class="pt-2 text-xl font-bold text-slate-900">Back up your project</h2>
+    <p>
+      Saved project data stays in this browser. Download a backup before changing
+      browsers, devices or website addresses.
+    </p>
+    <p>
+      The backup is a JSON file on your device. It is created and read entirely in
+      this browser — it is never uploaded anywhere. Keep it somewhere safe: it
+      contains your project details. Delete it after restoring if you share this
+      device.
+    </p>
+    <div class="no-print flex flex-wrap gap-3 pt-2">
+      <button type="button" id="project-backup-download" class="btn-secondary">
+        Download Backup (.json)
+      </button>
+      <button type="button" id="project-backup-restore" class="btn-secondary">
+        Restore from Backup (.json)
+      </button>
+      <input id="project-backup-file" type="file" accept=".json,application/json" class="hidden" aria-label="Choose a backup file (.json)" />
+    </div>
+    <p id="project-backup-status" role="status" class="no-print hidden text-sm font-medium"></p>
+    <div
+      id="project-backup-confirm"
+      class="no-print mt-3 hidden rounded-lg border border-slate-300 bg-slate-50 px-3 py-3"
+    >
+      <p id="project-backup-summary" class="text-sm text-slate-700"></p>
+      <div class="flex flex-wrap gap-3 pt-2">
+        <button type="button" id="project-backup-confirm-btn" class="btn-primary">
+          Replace project with backup
+        </button>
+        <button type="button" id="project-backup-cancel-btn" class="btn-secondary">
+          Cancel
+        </button>
+      </div>
+    </div>
+
     <h2 class="pt-2 text-xl font-bold text-slate-900">Where your data lives</h2>
     <p>
       Only in your own browser, using LocalStorage — under the single versioned key
@@ -85,13 +121,17 @@ const crumbs = [{ name: "Home", path: "/" }, { name: "My Project" }];
       Nothing is sent to a server, because there is no server and no account. Clearing
       your browser data clears saved projects. Saving is always explicit: nothing is
       stored until you click save. Clearing the project here removes all saved data
-      from this browser.
+      from this browser. You can download a backup (.json) above and restore it later
+      on this browser or another one — the file is yours, and it never leaves your
+      device unless you move it yourself.
     </p>
   </div>
 
   <script>
     import {
+      PROJECT_BACKUP_MAX_FILE_BYTES,
       clearProject,
+      exportProjectBackup,
       formatProjectAsCsv,
       formatProjectAsText,
       isItemCostPartial,
@@ -99,13 +139,17 @@ const crumbs = [{ name: "Home", path: "/" }, { name: "My Project" }];
       itemNeedsStairRecheck,
       loadProject,
       prefixWarning,
+      projectBackupFilename,
       projectHasPartialCost,
       removeProjectItem,
+      replaceProjectFromBackup,
       saveProject,
       totalProjectCost,
       projectHasCost,
       updateProjectItem,
+      validateProjectBackup,
     } from "../lib/project";
+    import type { ProjectData } from "../lib/project";
 
     const emptyEl = document.getElementById("project-empty");
     const contentEl = document.getElementById("project-content");
@@ -114,6 +158,32 @@ const crumbs = [{ name: "Home", path: "/" }, { name: "My Project" }];
     const nameEl = document.getElementById("project-name") as HTMLInputElement | null;
     const copiedEl = document.getElementById("project-copied");
     const downloadedEl = document.getElementById("project-downloaded");
+    const backupStatusEl = document.getElementById("project-backup-status");
+    const backupConfirmEl = document.getElementById("project-backup-confirm");
+    const backupSummaryEl = document.getElementById("project-backup-summary");
+    const backupFileEl = document.getElementById("project-backup-file") as HTMLInputElement | null;
+
+    // A validated backup waiting for the user to confirm the restore.
+    // Nothing is written to storage until the confirm button is
+    // clicked; cancelling leaves the saved project untouched.
+    let pendingBackup: ProjectData | null = null;
+
+    function showBackupStatus(message: string, ok: boolean) {
+      if (!backupStatusEl) return;
+      backupStatusEl.textContent = message;
+      backupStatusEl.classList.remove("hidden", "text-green-700", "text-red-700");
+      backupStatusEl.classList.add(ok ? "text-green-700" : "text-red-700");
+    }
+
+    function hideBackupStatus() {
+      backupStatusEl?.classList.add("hidden");
+    }
+
+    function hideBackupConfirm() {
+      backupConfirmEl?.classList.add("hidden");
+      pendingBackup = null;
+      if (backupFileEl) backupFileEl.value = "";
+    }
 
     function money(value: number) {
       return `$${value.toFixed(2)}`;
@@ -379,6 +449,105 @@ const crumbs = [{ name: "Home", path: "/" }, { name: "My Project" }];
         clearProject();
         render();
       }
+    });
+
+    // JSON backup (Phase 17C-A): entirely browser-local. The file is
+    // the stored project document itself, downloaded with a Blob —
+    // the same pattern as the CSV handler — and nothing is uploaded
+    // anywhere. An empty project still downloads as valid JSON.
+    document.getElementById("project-backup-download")?.addEventListener("click", () => {
+      const project = loadProject();
+      const json = exportProjectBackup(project);
+      const blob = new Blob([json], { type: "application/json;charset=utf-8" });
+      const url = URL.createObjectURL(blob);
+      const anchor = document.createElement("a");
+      anchor.href = url;
+      anchor.download = projectBackupFilename();
+      document.body.appendChild(anchor);
+      anchor.click();
+      anchor.remove();
+      URL.revokeObjectURL(url);
+      hideBackupConfirm();
+      showBackupStatus(
+        project.items.length === 0
+          ? "Backup downloaded (0 items — nothing saved yet)."
+          : `Backup downloaded (${project.items.length} item${project.items.length === 1 ? "" : "s"}).`,
+        true,
+      );
+    });
+
+    // JSON restore (Phase 17C-A): the user picks a file; it is read
+    // and validated locally, a summary is shown, and the saved
+    // project is replaced only after an explicit confirm click. Any
+    // invalid, unsupported, or oversized file — and a cancelled
+    // restore — leaves the saved project untouched.
+    document.getElementById("project-backup-restore")?.addEventListener("click", () => {
+      backupFileEl?.click();
+    });
+
+    backupFileEl?.addEventListener("change", async () => {
+      const file = backupFileEl.files?.[0];
+      if (!file) return;
+      hideBackupConfirm();
+      if (file.size > PROJECT_BACKUP_MAX_FILE_BYTES) {
+        showBackupStatus(
+          "That backup file is too large (over 1 MB). Your saved project was not changed.",
+          false,
+        );
+        backupFileEl.value = "";
+        return;
+      }
+      let text: string;
+      try {
+        text = await file.text();
+      } catch {
+        showBackupStatus(
+          "That backup file could not be read. Your saved project was not changed.",
+          false,
+        );
+        backupFileEl.value = "";
+        return;
+      }
+      const validated = validateProjectBackup(text, file.size);
+      if (!validated.ok) {
+        showBackupStatus(`${validated.error} Your saved project was not changed.`, false);
+        backupFileEl.value = "";
+        return;
+      }
+      pendingBackup = validated.project;
+      const current = loadProject();
+      if (backupSummaryEl) {
+        backupSummaryEl.textContent =
+          current.items.length === 0
+            ? `Backup "${validated.project.name}" contains ${validated.project.items.length} item${validated.project.items.length === 1 ? "" : "s"}. Your current project is empty — restore it now?`
+            : `Backup "${validated.project.name}" contains ${validated.project.items.length} item${validated.project.items.length === 1 ? "" : "s"}. Replace your current project (${current.items.length} item${current.items.length === 1 ? "" : "s"})? This cannot be undone.`;
+      }
+      hideBackupStatus();
+      backupConfirmEl?.classList.remove("hidden");
+    });
+
+    document.getElementById("project-backup-confirm-btn")?.addEventListener("click", () => {
+      if (!pendingBackup) return;
+      const restored = pendingBackup;
+      const replaced = replaceProjectFromBackup(restored);
+      hideBackupConfirm();
+      if (replaced) {
+        showBackupStatus(
+          `Restored ${restored.items.length} item${restored.items.length === 1 ? "" : "s"} from backup "${restored.name}".`,
+          true,
+        );
+        render();
+      } else {
+        showBackupStatus(
+          "Restore failed — your browser storage may be full. Your previous project was kept.",
+          false,
+        );
+      }
+    });
+
+    document.getElementById("project-backup-cancel-btn")?.addEventListener("click", () => {
+      hideBackupConfirm();
+      showBackupStatus("Restore cancelled — your saved project was not changed.", true);
     });
 
     render();
