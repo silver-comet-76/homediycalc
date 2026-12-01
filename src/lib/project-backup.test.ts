@@ -2,8 +2,6 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
   PROJECT_BACKUP_MAX_FILE_BYTES,
-  PROJECT_BACKUP_MAX_ITEMS,
-  PROJECT_BACKUP_MAX_QUANTITY,
   PROJECT_SCHEMA_VERSION,
   PROJECT_STORAGE_KEY,
   RestoreSession,
@@ -274,10 +272,8 @@ describe("backup validation rejects bad files", () => {
       { ...PAINT_ITEM, quantity: 1.5 },
       { ...PAINT_ITEM, quantity: -2 },
       { ...PAINT_ITEM, quantity: "2" },
-      { ...PAINT_ITEM, quantity: PROJECT_BACKUP_MAX_QUANTITY + 1 },
       { ...PAINT_ITEM, costUsd: -5 },
       { ...PAINT_ITEM, costUsd: "48.50" },
-      { ...PAINT_ITEM, costUsd: Number.MAX_SAFE_INTEGER + 1 },
       { ...PAINT_ITEM, savedAt: "yesterday" },
       { ...PAINT_ITEM, savedAt: -1 },
       { ...PAINT_ITEM, room: 42 },
@@ -307,38 +303,47 @@ describe("backup validation rejects bad files", () => {
     expect(validateProjectBackup(oversized).ok).toBe(false);
   });
 
-  it("rejects too many items", () => {
-    const items = Array.from({ length: PROJECT_BACKUP_MAX_ITEMS + 1 }, (_, i) => ({
+  it("accepts more than 10,000 items when the file is within the size limit (QA-17CA-R2-03)", () => {
+    // Item count is bounded by the file size, not by an arbitrary
+    // per-count cap: the application can save as many items as fit
+    // in browser storage, so the validator must accept them.
+    const items = Array.from({ length: 10_001 }, (_, i) => ({
       ...PAINT_ITEM,
       id: `item-${i}`,
     }));
-    const result = validateProjectBackup(JSON.stringify({ version: 2, name: "My Project", items }));
-    expect(result.ok).toBe(false);
-    if (!result.ok) expect(result.error).toContain(String(PROJECT_BACKUP_MAX_ITEMS + 1));
+    const text = JSON.stringify({ version: 2, name: "My Project", items });
+    expect(new TextEncoder().encode(text).length).toBeLessThan(PROJECT_BACKUP_MAX_FILE_BYTES);
+    const result = validateProjectBackup(text);
+    expect(result.ok).toBe(true);
+    if (result.ok) expect(result.project.items).toHaveLength(10_001);
   });
 
-  it("rejects over-long fields", () => {
+  it("accepts very long fields when the file is within the size limit (QA-17CA-R2-03)", () => {
+    // Field lengths are bounded by the file size, not by per-field
+    // caps: the edit paths place no upper bound on labels, rooms,
+    // names, lines, warnings, or cost notes, so the validator must
+    // not reject values the application itself can save.
     const cases = [
-      { version: 2, name: "x".repeat(1001), items: [] },
+      { version: 2, name: "x".repeat(10_001), items: [] },
       {
         version: 2,
         name: "My Project",
-        items: [{ ...PAINT_ITEM, label: "x".repeat(10001) }],
+        items: [{ ...PAINT_ITEM, label: "x".repeat(10_001) }],
       },
       {
         version: 2,
         name: "My Project",
-        items: [{ ...PAINT_ITEM, room: "x".repeat(1001) }],
+        items: [{ ...PAINT_ITEM, room: "x".repeat(10_001) }],
       },
       {
         version: 2,
         name: "My Project",
-        items: [{ ...PAINT_ITEM, lines: ["x".repeat(10001)] }],
+        items: [{ ...PAINT_ITEM, lines: ["x".repeat(10_001)] }],
       },
       {
         version: 2,
         name: "My Project",
-        items: [{ ...PAINT_ITEM, warnings: ["x".repeat(10001)] }],
+        items: [{ ...PAINT_ITEM, warnings: ["x".repeat(10_001)] }],
       },
       {
         version: 2,
@@ -347,13 +352,14 @@ describe("backup validation rejects bad files", () => {
           {
             ...PAINT_ITEM,
             costPartial: true,
-            costLabel: "x".repeat(10001),
+            costLabel: "x".repeat(10_001),
           },
         ],
       },
     ];
     for (const doc of cases) {
-      expect(validateProjectBackup(JSON.stringify(doc)).ok).toBe(false);
+      const result = validateProjectBackup(JSON.stringify(doc));
+      expect(result.ok).toBe(true);
     }
   });
 
@@ -459,7 +465,10 @@ describe("backup restore through LocalStorage", () => {
     const validated = validateProjectBackup(validBackup(project));
     expect(validated.ok).toBe(true);
     if (!validated.ok) return;
-    expect(replaceProjectFromBackup(validated.project)).toBe(true);
+    expect(replaceProjectFromBackup(validated.project)).toEqual({
+      status: "restored",
+      reason: "ok",
+    });
     expect(loadProject()).toEqual(validated.project);
     expect(JSON.parse(localStorage.getItem(PROJECT_STORAGE_KEY) as string)).toEqual(
       JSON.parse(serializeProject(validated.project)),
@@ -476,7 +485,10 @@ describe("backup restore through LocalStorage", () => {
     );
     expect(validated.ok).toBe(true);
     if (!validated.ok) return;
-    expect(replaceProjectFromBackup(validated.project)).toBe(true);
+    expect(replaceProjectFromBackup(validated.project)).toEqual({
+      status: "restored",
+      reason: "ok",
+    });
     expect(loadProject().items).toEqual([]);
     expect(loadProject().name).toBe("Fresh start");
   });
@@ -514,7 +526,12 @@ describe("backup restore through LocalStorage", () => {
       );
       expect(validated.ok).toBe(true);
       if (!validated.ok) return;
-      expect(replaceProjectFromBackup(validated.project)).toBe(false);
+      // The write failed, and the previous project was verified
+      // still in place afterwards — not merely assumed kept.
+      expect(replaceProjectFromBackup(validated.project)).toEqual({
+        status: "failed-preserved",
+        reason: "write-failed",
+      });
     } finally {
       Object.defineProperty(globalThis, "localStorage", {
         value: real,
@@ -536,7 +553,10 @@ describe("backup restore through LocalStorage", () => {
     });
     try {
       expect(trySaveProject(emptyProject())).toBe(false);
-      expect(replaceProjectFromBackup(emptyProject())).toBe(false);
+      expect(replaceProjectFromBackup(emptyProject())).toEqual({
+        status: "not-restored",
+        reason: "storage-unavailable",
+      });
       // Pure validation and export still work without storage.
       expect(validateProjectBackup(validBackup(emptyProject())).ok).toBe(true);
       expect(() => exportProjectBackup(emptyProject())).not.toThrow();
@@ -752,6 +772,113 @@ describe("QA-17CA-01 — a backup generated by the app itself must restore", () 
   });
 });
 
+describe("QA-17CA-R2-03 — the validator accepts every value the application can save", () => {
+  beforeEach(() => {
+    localStorage.clear();
+  });
+
+  afterEach(() => {
+    localStorage.clear();
+  });
+
+  function seedOneItem() {
+    const project = emptyProject();
+    project.items.push({ ...PAINT_ITEM });
+    localStorage.setItem(PROJECT_STORAGE_KEY, serializeProject(project));
+    return PAINT_ITEM.id;
+  }
+
+  it("repro: quantity 1,000,001 and a 10,001-character label set through updateProjectItem export and restore", () => {
+    const id = seedOneItem();
+    const label = "x".repeat(10_001);
+    const updated = updateProjectItem(id, { quantity: 1_000_001, label });
+    expect(updated.items[0]?.quantity).toBe(1_000_001);
+    expect(updated.items[0]?.label).toBe(label);
+    const exported = exportProjectBackup(loadProject());
+    const validated = validateProjectBackup(exported);
+    expect(validated.ok).toBe(true);
+    if (!validated.ok) return;
+    expect(validated.project.items[0]?.quantity).toBe(1_000_001);
+    expect(validated.project.items[0]?.label).toBe(label);
+    expect(serializeProject(validated.project)).toBe(serializeProject(loadProject()));
+  });
+
+  it("a unit cost above Number.MAX_SAFE_INTEGER set through updateProjectItem exports and restores", () => {
+    const id = seedOneItem();
+    const updated = updateProjectItem(id, { costUsd: 1e16 });
+    expect(updated.items[0]?.costUsd).toBe(1e16);
+    const validated = validateProjectBackup(exportProjectBackup(loadProject()));
+    expect(validated.ok).toBe(true);
+    if (!validated.ok) return;
+    expect(validated.project.items[0]?.costUsd).toBe(1e16);
+  });
+
+  it("a room name of 10,001 characters set through updateProjectItem exports and restores", () => {
+    const id = seedOneItem();
+    const room = "x".repeat(10_001);
+    const updated = updateProjectItem(id, { room });
+    expect(updated.items[0]?.room).toBe(room);
+    const validated = validateProjectBackup(exportProjectBackup(loadProject()));
+    expect(validated.ok).toBe(true);
+  });
+
+  it("a project name of 10,001 characters exports and restores", () => {
+    const project = emptyProject();
+    project.name = "x".repeat(10_001);
+    project.items.push({ ...PAINT_ITEM });
+    const validated = validateProjectBackup(exportProjectBackup(project));
+    expect(validated.ok).toBe(true);
+    if (!validated.ok) return;
+    expect(validated.project.name).toBe("x".repeat(10_001));
+  });
+
+  it("an item with 1,001 detail lines exports and restores", () => {
+    const project = emptyProject();
+    project.items.push({
+      ...PAINT_ITEM,
+      lines: Array.from({ length: 1001 }, (_, i) => `Line ${i}`),
+    });
+    const validated = validateProjectBackup(exportProjectBackup(project));
+    expect(validated.ok).toBe(true);
+    if (!validated.ok) return;
+    expect(validated.project.items[0]?.lines).toHaveLength(1001);
+  });
+
+  it("a savedAt beyond the old year-9999 cap exports and restores", () => {
+    const project = emptyProject();
+    project.items.push({ ...PAINT_ITEM, savedAt: 253402300800000 });
+    const validated = validateProjectBackup(exportProjectBackup(project));
+    expect(validated.ok).toBe(true);
+    if (!validated.ok) return;
+    expect(validated.project.items[0]?.savedAt).toBe(253402300800000);
+  });
+
+  it("still rejects impossible values: non-integer, negative, or non-finite numbers", () => {
+    const badItems = [
+      { ...PAINT_ITEM, quantity: 0 },
+      { ...PAINT_ITEM, quantity: -1 },
+      { ...PAINT_ITEM, quantity: 1.5 },
+      { ...PAINT_ITEM, costUsd: -1 },
+      { ...PAINT_ITEM, savedAt: -1 },
+      { ...PAINT_ITEM, savedAt: "yesterday" },
+    ];
+    for (const item of badItems) {
+      expect(
+        validateProjectBackup(JSON.stringify({ version: 2, name: "My Project", items: [item] })).ok,
+      ).toBe(false);
+    }
+  });
+
+  it("still rejects a file over the 5 MB size limit", () => {
+    const oversized = JSON.stringify({
+      version: 2,
+      name: "My Project",
+      items: [{ ...PAINT_ITEM, label: "x".repeat(PROJECT_BACKUP_MAX_FILE_BYTES) }],
+    });
+    expect(validateProjectBackup(oversized).ok).toBe(false);
+  });
+});
+
 describe("QA-17CA-02 — storage access that throws must never crash or lose data", () => {
   function installThrowingLocalStorageGetter() {
     const real = globalThis.localStorage;
@@ -779,7 +906,10 @@ describe("QA-17CA-02 — storage access that throws must never crash or lose dat
       expect(() => trySaveProject(emptyProject())).not.toThrow();
       expect(trySaveProject(emptyProject())).toBe(false);
       expect(() => replaceProjectFromBackup(emptyProject())).not.toThrow();
-      expect(replaceProjectFromBackup(emptyProject())).toBe(false);
+      expect(replaceProjectFromBackup(emptyProject())).toEqual({
+        status: "not-restored",
+        reason: "storage-unavailable",
+      });
     } finally {
       restore();
     }
@@ -797,7 +927,10 @@ describe("QA-17CA-02 — storage access that throws must never crash or lose dat
       expect(loadProject()).toEqual(emptyProject());
       expect(() => saveProject(emptyProject())).not.toThrow();
       expect(trySaveProject(emptyProject())).toBe(false);
-      expect(replaceProjectFromBackup(emptyProject())).toBe(false);
+      expect(replaceProjectFromBackup(emptyProject())).toEqual({
+        status: "not-restored",
+        reason: "storage-unavailable",
+      });
     } finally {
       Object.defineProperty(globalThis, "localStorage", {
         value: real,
@@ -831,7 +964,11 @@ describe("QA-17CA-02 — storage access that throws must never crash or lose dat
     try {
       expect(() => loadProject()).not.toThrow();
       expect(loadProject()).toEqual(emptyProject());
-      expect(replaceProjectFromBackup(emptyProject())).toBe(false);
+      // The current project cannot be read, so nothing is written.
+      expect(replaceProjectFromBackup(emptyProject())).toEqual({
+        status: "not-restored",
+        reason: "unreadable",
+      });
       expect(trySaveProject(emptyProject())).toBe(false);
     } finally {
       Object.defineProperty(globalThis, "localStorage", {

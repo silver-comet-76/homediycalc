@@ -60,7 +60,18 @@ const crumbs = [{ name: "Home", path: "/" }, { name: "Privacy Policy" }];
       so keep it somewhere safe and delete it after restoring if you share the device.
       A file that is not a valid HomeDIYCalc backup is refused and your saved project
       is left unchanged. Fields the app does not recognize are ignored when a backup
-      is restored; only the project data the app supports is kept.
+      is restored; only the project data the app supports is kept. A backup is made
+      from a single guarded read of your saved project: if your browser storage
+      cannot be read, or the stored data is damaged or incomplete, no backup is
+      offered rather than a partial or empty one. Backups are limited only by file
+      size (5 MB, about the most a browser stores for one site): any project the app
+      can save can be backed up and restored, with no per-field limits. A project
+      over that size can still be downloaded as a complete recovery copy of the
+      stored data, clearly labelled as not directly restorable. Restoring replaces
+      your saved project only after you confirm, and only when the saved project
+      has not changed since the summary was shown; if the restore cannot be
+      completed or verified, the page says so plainly instead of claiming your
+      previous project was kept.
     </p>
     <h2 class="pt-2 text-xl font-bold text-slate-900">4. Cookies and tracking</h2>
     <p>

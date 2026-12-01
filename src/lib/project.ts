@@ -194,34 +194,80 @@ function normalizeItem(raw: unknown): ProjectItem | undefined {
   };
 }
 
+export interface ParsedProjectDetailed {
+  project: ProjectData;
+  /** Number of stored items dropped while parsing. */
+  droppedItems: number;
+  /**
+   * Why the stored document could not be used, or "" when it could.
+   * "dropped-items" means the document parsed but one or more items
+   * did not survive normalization — the surviving items are a
+   * partial view, never a complete backup.
+   */
+  invalidReason: "" | "corrupt" | "unsupported-version" | "dropped-items";
+}
+
+/**
+ * Parse stored JSON back into a project, reporting what was lost.
+ * Never throws. Version 1 data is migrated to version 2 (items keep
+ * their lines, cost, and saved date; they gain an id, quantity 1,
+ * and the "General" room).
+ */
+export function parseProjectDetailed(raw: string | null): ParsedProjectDetailed {
+  const empty: ParsedProjectDetailed = {
+    project: emptyProject(),
+    droppedItems: 0,
+    invalidReason: "",
+  };
+  if (raw === null || raw === "") return empty;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    return { ...empty, invalidReason: "corrupt" };
+  }
+  if (!isRecord(parsed) || !Array.isArray(parsed.items)) {
+    return { ...empty, invalidReason: "corrupt" };
+  }
+  if (
+    typeof parsed.version === "number" &&
+    parsed.version !== 1 &&
+    parsed.version !== PROJECT_SCHEMA_VERSION
+  ) {
+    return { ...empty, invalidReason: "unsupported-version" };
+  }
+  if (parsed.version !== 1 && parsed.version !== PROJECT_SCHEMA_VERSION) {
+    return { ...empty, invalidReason: "corrupt" };
+  }
+  const droppedItems = parsed.items.length;
+  const items = parsed.items
+    .map(normalizeItem)
+    .filter((item): item is ProjectItem => item !== undefined);
+  const dropped = droppedItems - items.length;
+  return {
+    project: {
+      version: PROJECT_SCHEMA_VERSION,
+      name:
+        typeof parsed.name === "string" && parsed.name !== "" ? parsed.name : DEFAULT_PROJECT_NAME,
+      items,
+    },
+    droppedItems: dropped,
+    invalidReason: dropped > 0 ? "dropped-items" : "",
+  };
+}
+
 /**
  * Parse stored JSON back into a project. Returns an empty project for
  * missing, corrupt, or unknown-version data — never throws. Version 1
  * data is migrated to version 2 (items keep their lines, cost, and
  * saved date; they gain an id, quantity 1, and the "General" room).
+ * Items that fail normalization are dropped silently, exactly as
+ * before — callers that must not lose data silently (backup
+ * generation) use parseProjectDetailed() or readStoredProject()
+ * instead, which report the dropped items.
  */
 export function parseProject(raw: string | null): ProjectData {
-  if (raw === null || raw === "") return emptyProject();
-  try {
-    const parsed: unknown = JSON.parse(raw);
-    if (!isRecord(parsed) || !Array.isArray(parsed.items)) {
-      return emptyProject();
-    }
-    if (parsed.version !== 1 && parsed.version !== PROJECT_SCHEMA_VERSION) {
-      return emptyProject();
-    }
-    const items = parsed.items
-      .map(normalizeItem)
-      .filter((item): item is ProjectItem => item !== undefined);
-    return {
-      version: PROJECT_SCHEMA_VERSION,
-      name:
-        typeof parsed.name === "string" && parsed.name !== "" ? parsed.name : DEFAULT_PROJECT_NAME,
-      items,
-    };
-  } catch {
-    return emptyProject();
-  }
+  return parseProjectDetailed(raw).project;
 }
 
 /** Total estimated cost of a project: sum of unit cost × quantity. */
@@ -484,22 +530,102 @@ function getProjectStorage(): Storage | null {
 }
 
 /**
- * True when the saved project can actually be read from browser
- * storage. This distinguishes an actually empty project from a
- * project that cannot be read because storage is unavailable: callers
- * that must not fabricate an empty backup or overwrite unreadable
- * data (the backup download and restore-confirm handlers) check this
- * first instead of trusting loadProject()'s empty result.
+ * Storage access for the saved project.
+ *
+ * The guarded read is the single source of truth about what is
+ * stored. It returns a discriminated result so callers can tell
+ * apart four situations that must never be confused:
+ *
+ * - "ok": the stored document parsed and every item survived;
+ *   `raw` is the exact stored string the project came from.
+ * - "empty": nothing is stored (or the stored value is the empty
+ *   string, which the loader has always treated as no project).
+ * - "unavailable": localStorage itself could not be read — the
+ *   storage getter threw, `localStorage` is undefined, or
+ *   `getItem` threw. The stored bytes are untouched and nothing
+ *   was written. A caller must never treat this as an empty
+ *   project: exporting an "empty backup" here would silently
+ *   discard the user's data (QA-17CA-R2-01).
+ * - "invalid": bytes were read but could not be used — corrupt
+ *   JSON, an unsupported schema version, or one or more items
+ *   dropped by parsing. `raw` is preserved verbatim so the caller
+ *   can report the problem and offer the raw bytes back; the
+ *   parsed project is only a partial view and must never be
+ *   exported as if it were the whole project.
+ *
+ * One call performs exactly ONE `getItem`. Callers must not probe
+ * availability separately and then read again: between the probe
+ * and the read, storage can become unavailable, and the second
+ * read would silently yield an empty project.
  */
-export function isProjectStorageAvailable(): boolean {
+export interface StoredProjectRead {
+  status: "ok" | "empty" | "unavailable" | "invalid";
+  /** The parsed project. Empty when nothing usable could be read. */
+  project: ProjectData;
+  /** The exact stored string, or null when nothing was read. */
+  raw: string | null;
+  /** Number of stored items dropped while parsing (0 when ok). */
+  droppedItems: number;
+  /** Why the stored data could not be used; "" when it could. */
+  invalidReason: "" | "corrupt" | "unsupported-version" | "dropped-items";
+}
+
+export function readStoredProject(): StoredProjectRead {
+  const empty: StoredProjectRead = {
+    status: "empty",
+    project: emptyProject(),
+    raw: null,
+    droppedItems: 0,
+    invalidReason: "",
+  };
   const storage = getProjectStorage();
-  if (storage === null) return false;
+  if (storage === null) return { ...empty, status: "unavailable" };
+  let raw: string | null;
   try {
-    storage.getItem(PROJECT_STORAGE_KEY);
-    return true;
+    raw = storage.getItem(PROJECT_STORAGE_KEY);
   } catch {
-    return false;
+    return { ...empty, status: "unavailable" };
   }
+  if (raw === null || raw === "") return empty;
+  const detailed = parseProjectDetailed(raw);
+  if (detailed.invalidReason === "corrupt") {
+    return {
+      status: "invalid",
+      project: emptyProject(),
+      raw,
+      droppedItems: 0,
+      invalidReason: "corrupt",
+    };
+  }
+  if (detailed.invalidReason === "unsupported-version") {
+    return {
+      status: "invalid",
+      project: emptyProject(),
+      raw,
+      droppedItems: 0,
+      invalidReason: "unsupported-version",
+    };
+  }
+  if (detailed.droppedItems > 0) {
+    return {
+      status: "invalid",
+      project: detailed.project,
+      raw,
+      droppedItems: detailed.droppedItems,
+      invalidReason: "dropped-items",
+    };
+  }
+  return {
+    status: "ok",
+    project: detailed.project,
+    raw,
+    droppedItems: 0,
+    invalidReason: "",
+  };
+}
+
+export function isProjectStorageAvailable(): boolean {
+  return readStoredProject().status !== "unavailable";
 }
 
 /** Read the saved project from LocalStorage. Empty when nothing is stored. */
@@ -642,18 +768,35 @@ export function clearProject(): ProjectData {
 // is never discarded, while unsupported or malicious fields never
 // reach the restored project.
 //
-// Compatibility rule (QA-17CA-01): a backup generated successfully by
-// the application MUST be accepted by its restore validator. The
-// save/edit paths (updateProjectItem, parseProject) place no upper
-// bound on label, room, quantity, cost, line count, or item count, so
-// the per-field caps below are set far above anything those paths can
-// produce, and the file-size cap is the binding resource limit: it
-// matches the typical per-origin LocalStorage quota (~5 MB), so any
-// project the browser could store can also be backed up and restored.
-// The download handler additionally validates the backup it just
-// generated before offering it, so a project that genuinely exceeds a
-// safety limit is never reported as successfully backed up — the user
-// gets an explicit message and the saved project is left untouched.
+// Compatibility contract (QA-17CA-R2-03): the validator accepts
+// exactly what the application can save, and restores it exactly.
+// The save/edit paths (updateProjectItem, parseProject) place no
+// upper bound on label length, room length, project-name length,
+// item count, line count, warning count, quantity, unit cost, or
+// saved date — so the validator imposes no per-field caps at all:
+// any value those paths can save must either restore directly or,
+// when the whole file exceeds the one genuine resource limit below,
+// be offered the non-destructive recovery copy (the raw stored
+// document, verbatim) instead of a rejection that strands data.
+// Nothing is ever silently truncated, clamped, deleted, or
+// rewritten, and no guidance ever suggests deleting the only copy
+// of a user's data. HomeDIYCalc supports one saved project; there
+// is no multi-project management, and "split the project" is never
+// an answer.
+//
+// The validator still rejects what the application cannot produce
+// and cannot use: documents of an unsupported schema version,
+// wrong-typed or missing required fields, an empty calculator slug
+// or label, a quantity that is not a whole number of at least 1, a
+// cost that is not a finite amount of at least 0, or a saved date
+// that is not a finite number of at least 0. The one remaining
+// hard bound is the file size: 5 MB, the typical per-origin
+// LocalStorage quota, so any project the browser could store can
+// also be backed up and restored directly. A generated backup is
+// validated before it is offered, so a project that genuinely
+// exceeds the file-size limit is never reported as successfully
+// backed up — the user gets the recovery copy and an explicit
+// message, and the saved project is left untouched.
 
 /**
  * Maximum backup file size in bytes (5 MB — the typical per-origin
@@ -661,52 +804,6 @@ export function clearProject(): ProjectData {
  * be backed up and restored).
  */
 export const PROJECT_BACKUP_MAX_FILE_BYTES = 5_000_000;
-
-/** Maximum number of items in a backup file. */
-export const PROJECT_BACKUP_MAX_ITEMS = 10_000;
-
-/** Maximum length of a project name in a backup file. */
-export const PROJECT_BACKUP_MAX_NAME_LENGTH = 1000;
-
-/** Maximum length of an item label in a backup file. */
-export const PROJECT_BACKUP_MAX_LABEL_LENGTH = 10_000;
-
-/** Maximum length of a room name in a backup file. */
-export const PROJECT_BACKUP_MAX_ROOM_LENGTH = 1000;
-
-/** Maximum length of an item id in a backup file. */
-export const PROJECT_BACKUP_MAX_ID_LENGTH = 1000;
-
-/** Maximum length of a calculator slug in a backup file. */
-export const PROJECT_BACKUP_MAX_SLUG_LENGTH = 1000;
-
-/** Maximum length of one shopping-list line in a backup file. */
-export const PROJECT_BACKUP_MAX_LINE_LENGTH = 10_000;
-
-/** Maximum number of shopping-list lines on one item in a backup file. */
-export const PROJECT_BACKUP_MAX_LINES_PER_ITEM = 1000;
-
-/** Maximum number of safety warnings on one item in a backup file. */
-export const PROJECT_BACKUP_MAX_WARNINGS_PER_ITEM = 100;
-
-/** Maximum length of one safety warning in a backup file. */
-export const PROJECT_BACKUP_MAX_WARNING_LENGTH = 10_000;
-
-/** Maximum length of a partial-cost label or detail in a backup file. */
-export const PROJECT_BACKUP_MAX_COST_NOTE_LENGTH = 10_000;
-
-/** Maximum quantity of one item in a backup file. */
-export const PROJECT_BACKUP_MAX_QUANTITY = 1_000_000;
-
-/**
- * Maximum unit cost (USD) of one item in a backup file: the largest
- * exactly representable integer, so any finite price the edit path
- * can save restores.
- */
-export const PROJECT_BACKUP_MAX_COST_USD = Number.MAX_SAFE_INTEGER;
-
-/** Latest epoch-ms accepted for an item's savedAt (9999-12-31). */
-export const PROJECT_BACKUP_MAX_SAVED_AT_MS = 253402300799999;
 
 export type ProjectBackupValidation =
   { ok: true; project: ProjectData } | { ok: false; error: string };
@@ -737,55 +834,26 @@ function validateBackupItem(
   if (typeof raw.calculatorSlug !== "string" || raw.calculatorSlug === "") {
     return fail("it has no calculator");
   }
-  if (raw.calculatorSlug.length > PROJECT_BACKUP_MAX_SLUG_LENGTH) {
-    return fail("its calculator name is too long");
-  }
   if (typeof raw.label !== "string" || raw.label === "") {
     return fail("it has no label");
   }
-  if (raw.label.length > PROJECT_BACKUP_MAX_LABEL_LENGTH) {
-    return fail("its label is too long");
-  }
   if (!Array.isArray(raw.lines)) return fail("its details are not a list");
-  if (raw.lines.length > PROJECT_BACKUP_MAX_LINES_PER_ITEM) {
-    return fail("it has too many detail lines");
-  }
   for (const line of raw.lines) {
     if (typeof line !== "string") return fail("one of its detail lines is not text");
-    if (line.length > PROJECT_BACKUP_MAX_LINE_LENGTH) {
-      return fail("one of its detail lines is too long");
-    }
   }
-  if (
-    typeof raw.savedAt !== "number" ||
-    !Number.isFinite(raw.savedAt) ||
-    raw.savedAt < 0 ||
-    raw.savedAt > PROJECT_BACKUP_MAX_SAVED_AT_MS
-  ) {
+  if (typeof raw.savedAt !== "number" || !Number.isFinite(raw.savedAt) || raw.savedAt < 0) {
     return fail("its saved date is missing or invalid");
   }
   let quantity = 1;
   if (raw.quantity !== undefined) {
-    if (
-      typeof raw.quantity !== "number" ||
-      !Number.isInteger(raw.quantity) ||
-      raw.quantity < 1 ||
-      raw.quantity > PROJECT_BACKUP_MAX_QUANTITY
-    ) {
-      return fail(
-        `its quantity is not a whole number between 1 and ${PROJECT_BACKUP_MAX_QUANTITY.toLocaleString("en-US")}`,
-      );
+    if (typeof raw.quantity !== "number" || !Number.isInteger(raw.quantity) || raw.quantity < 1) {
+      return fail("its quantity is not a whole number of at least 1");
     }
     quantity = raw.quantity;
   }
   let costUsd: number | undefined;
   if (raw.costUsd !== undefined) {
-    if (
-      typeof raw.costUsd !== "number" ||
-      !Number.isFinite(raw.costUsd) ||
-      raw.costUsd < 0 ||
-      raw.costUsd > PROJECT_BACKUP_MAX_COST_USD
-    ) {
+    if (typeof raw.costUsd !== "number" || !Number.isFinite(raw.costUsd) || raw.costUsd < 0) {
       return fail("its cost is not a valid amount");
     }
     costUsd = raw.costUsd;
@@ -795,30 +863,18 @@ function validateBackupItem(
   let costDetail: string | undefined;
   if (raw.costLabel !== undefined) {
     if (typeof raw.costLabel !== "string") return fail("its cost label is not text");
-    if (raw.costLabel.length > PROJECT_BACKUP_MAX_COST_NOTE_LENGTH) {
-      return fail("its cost label is too long");
-    }
     if (costPartial && raw.costLabel !== "") costLabel = raw.costLabel;
   }
   if (raw.costDetail !== undefined) {
     if (typeof raw.costDetail !== "string") return fail("its cost detail is not text");
-    if (raw.costDetail.length > PROJECT_BACKUP_MAX_COST_NOTE_LENGTH) {
-      return fail("its cost detail is too long");
-    }
     if (costPartial && raw.costDetail !== "") costDetail = raw.costDetail;
   }
   let warnings: string[] | undefined;
   if (raw.warnings !== undefined) {
     if (!Array.isArray(raw.warnings)) return fail("its warnings are not a list");
-    if (raw.warnings.length > PROJECT_BACKUP_MAX_WARNINGS_PER_ITEM) {
-      return fail("it has too many warnings");
-    }
     for (const warning of raw.warnings) {
       if (typeof warning !== "string" || warning === "") {
         return fail("one of its warnings is not text");
-      }
-      if (warning.length > PROJECT_BACKUP_MAX_WARNING_LENGTH) {
-        return fail("one of its warnings is too long");
       }
     }
     if (raw.warnings.length > 0) warnings = raw.warnings as string[];
@@ -831,17 +887,10 @@ function validateBackupItem(
   let room = DEFAULT_ROOM;
   if (raw.room !== undefined) {
     if (typeof raw.room !== "string") return fail("its room is not text");
-    if (raw.room.length > PROJECT_BACKUP_MAX_ROOM_LENGTH) {
-      return fail("its room name is too long");
-    }
     if (raw.room !== "") room = raw.room;
   }
   let id: string;
-  if (
-    typeof raw.id === "string" &&
-    raw.id !== "" &&
-    raw.id.length <= PROJECT_BACKUP_MAX_ID_LENGTH
-  ) {
+  if (typeof raw.id === "string" && raw.id !== "") {
     id = seenIds.has(raw.id) ? newItemId() : raw.id;
   } else if (raw.id === undefined || raw.id === "") {
     // Missing (version 1) or empty id, exactly as parseProject
@@ -904,18 +953,10 @@ export function validateProjectBackup(text: string, byteLength?: number): Projec
   if (!Array.isArray(parsed.items)) {
     return backupError("That file is not a HomeDIYCalc project backup (no item list).");
   }
-  if (parsed.items.length > PROJECT_BACKUP_MAX_ITEMS) {
-    return backupError(
-      `That backup has too many items (${parsed.items.length}; the limit is ${PROJECT_BACKUP_MAX_ITEMS}).`,
-    );
-  }
   let name = DEFAULT_PROJECT_NAME;
   if (parsed.name !== undefined) {
     if (typeof parsed.name !== "string") {
       return backupError("That backup's project name is not text.");
-    }
-    if (parsed.name.length > PROJECT_BACKUP_MAX_NAME_LENGTH) {
-      return backupError("That backup's project name is too long.");
     }
     if (parsed.name !== "") name = parsed.name;
   }
@@ -952,6 +993,20 @@ export function projectBackupFilename(now: Date = new Date()): string {
 }
 
 /**
+ * Filename for a recovery copy: the raw stored document, downloaded
+ * verbatim when the project exceeds the 5 MB restore limit. It is a
+ * complete copy of the saved project, NOT a directly restorable
+ * backup — the restore validator rejects files over 5 MB — so the
+ * download status must say so plainly. The saved project is never
+ * changed by downloading it.
+ */
+export function projectBackupRecoveryFilename(now: Date = new Date()): string {
+  const pad = (value: number) => String(value).padStart(2, "0");
+  const stamp = `${now.getUTCFullYear()}${pad(now.getUTCMonth() + 1)}${pad(now.getUTCDate())}-${pad(now.getUTCHours())}${pad(now.getUTCMinutes())}${pad(now.getUTCSeconds())}`;
+  return `homediycalc-project-recovery-${stamp}.json`;
+}
+
+/**
  * Persist a project and verify the write read back identical. Returns
  * false when storage is unavailable or the write did not stick (for
  * example a full quota) — never throws. The current value is read
@@ -973,27 +1028,43 @@ export function trySaveProject(project: ProjectData): boolean {
 }
 
 /**
- * Replace the saved project with a validated backup, verifying the
- * write read back identical. On any failure the previous stored value
- * is restored on a best-effort basis, so a quota failure never
- * silently erases the previous project. When the current project
- * cannot even be read (storage blocked), nothing is written at all —
- * unreadable bytes are never replaced with a new project. Returns
- * false when storage is unavailable or the replacement did not stick
- * — never throws.
+ * Explicit outcome of a restore replacement. A boolean cannot tell
+ * a kept previous project from an unverifiable one (QA-17CA-R2-02):
+ * when the write succeeds but the read-back verification throws
+ * and the rollback write throws too, the stored data is actually
+ * the NEW project — the caller must report that honestly instead
+ * of promising the previous project was kept.
+ *
+ * - "restored": the new project was written and the read-back
+ *   verified it byte for byte.
+ * - "not-restored": nothing was written — storage was
+ *   unavailable, the current project could not be read, or it had
+ *   changed since the confirmed snapshot.
+ * - "failed-preserved": the replacement failed, and the previous
+ *   stored value was verified to still be in place afterwards.
+ * - "unverified": the replacement may or may not have happened and
+ *   the previous project could not be verified — the caller must
+ *   say so and must not promise the previous project was kept.
+ *
+ * LocalStorage gives no atomic multi-tab guarantee: two tabs can
+ * interleave reads and writes, and the "changed" check only
+ * compares against the snapshot the caller confirmed. The outcome
+ * describes what this call observed, nothing stronger.
  */
-export function replaceProjectFromBackup(project: ProjectData): boolean {
-  const storage = getProjectStorage();
-  if (storage === null) return false;
-  let previous: string | null = null;
-  try {
-    previous = storage.getItem(PROJECT_STORAGE_KEY);
-  } catch {
-    // The current project cannot be read: do not overwrite bytes we
-    // could not read back (QA-17CA-02).
-    return false;
-  }
-  if (trySaveProject(project)) return true;
+export interface RestoreOutcome {
+  status: "restored" | "not-restored" | "failed-preserved" | "unverified";
+  reason:
+    | "ok"
+    | "storage-unavailable"
+    | "unreadable"
+    | "changed"
+    | "write-failed"
+    | "verification-failed"
+    | "rollback-failed";
+}
+
+/** Roll back to `previous` after a failed restore and verify the rollback. */
+function rollbackAfterFailedRestore(storage: Storage, previous: string | null): RestoreOutcome {
   try {
     if (previous === null) {
       storage.removeItem(PROJECT_STORAGE_KEY);
@@ -1001,10 +1072,85 @@ export function replaceProjectFromBackup(project: ProjectData): boolean {
       storage.setItem(PROJECT_STORAGE_KEY, previous);
     }
   } catch {
-    // Best effort only: the original write already failed, so the
-    // previous value is most likely still in place.
+    return { status: "unverified", reason: "rollback-failed" };
   }
-  return false;
+  let after: string | null;
+  try {
+    after = storage.getItem(PROJECT_STORAGE_KEY);
+  } catch {
+    return { status: "unverified", reason: "verification-failed" };
+  }
+  return after === previous
+    ? { status: "failed-preserved", reason: "write-failed" }
+    : { status: "unverified", reason: "verification-failed" };
+}
+
+/**
+ * Replace the saved project with a validated backup, verifying the
+ * write read back identical. `expectedRaw` is the raw stored value
+ * the caller confirmed when the restore summary was shown (null
+ * when nothing was stored then): when the current stored value
+ * differs from it, the project changed after confirmation and
+ * nothing is written — the caller must ask for a fresh
+ * confirmation. Omitting it skips the change check. When the
+ * current project cannot even be read (storage blocked), nothing is
+ * written at all — unreadable bytes are never replaced with a new
+ * project. On any failure after the write, the previous stored value
+ * is restored and verified before the outcome promises it was kept.
+ * Never throws.
+ */
+export function replaceProjectFromBackup(
+  project: ProjectData,
+  expectedRaw?: string | null,
+): RestoreOutcome {
+  const storage = getProjectStorage();
+  if (storage === null) return { status: "not-restored", reason: "storage-unavailable" };
+  let current: string | null;
+  try {
+    current = storage.getItem(PROJECT_STORAGE_KEY);
+  } catch {
+    // The current project cannot be read: do not overwrite bytes we
+    // could not read back (QA-17CA-02).
+    return { status: "not-restored", reason: "unreadable" };
+  }
+  if (expectedRaw !== undefined) {
+    // null (or "") means "nothing was stored when the summary was
+    // shown": any stored value since then is a change. A stored
+    // empty string counts as empty, matching the loader.
+    const expectedEmpty = expectedRaw === null || expectedRaw === "";
+    const currentEmpty = current === null || current === "";
+    if (expectedEmpty !== currentEmpty || (!expectedEmpty && current !== expectedRaw)) {
+      return { status: "not-restored", reason: "changed" };
+    }
+  }
+  const serialized = serializeProject(project);
+  try {
+    storage.setItem(PROJECT_STORAGE_KEY, serialized);
+  } catch {
+    // The write failed outright, so the previous value was most
+    // likely never replaced — but only promise it was kept after a
+    // verification read confirms it is still there.
+    let after: string | null;
+    try {
+      after = storage.getItem(PROJECT_STORAGE_KEY);
+    } catch {
+      return { status: "unverified", reason: "verification-failed" };
+    }
+    return after === current
+      ? { status: "failed-preserved", reason: "write-failed" }
+      : { status: "unverified", reason: "verification-failed" };
+  }
+  let readBack: string | null;
+  try {
+    readBack = storage.getItem(PROJECT_STORAGE_KEY);
+  } catch {
+    // The write may have succeeded but cannot be confirmed: roll
+    // back, and only promise the previous project when the rollback
+    // itself verifies.
+    return rollbackAfterFailedRestore(storage, current);
+  }
+  if (readBack === serialized) return { status: "restored", reason: "ok" };
+  return rollbackAfterFailedRestore(storage, current);
 }
 
 // ---------------------------------------------------------------------------

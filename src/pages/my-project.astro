@@ -136,17 +136,17 @@ const crumbs = [{ name: "Home", path: "/" }, { name: "My Project" }];
       formatProjectAsCsv,
       formatProjectAsText,
       isItemCostPartial,
-      isProjectStorageAvailable,
       itemCostLabel,
       itemNeedsStairRecheck,
       loadProject,
       prefixWarning,
       projectBackupFilename,
+      projectBackupRecoveryFilename,
       projectHasPartialCost,
+      readStoredProject,
       removeProjectItem,
       replaceProjectFromBackup,
       saveProject,
-      serializeProject,
       totalProjectCost,
       projectHasCost,
       updateProjectItem,
@@ -215,14 +215,26 @@ const crumbs = [{ name: "Home", path: "/" }, { name: "My Project" }];
     }
 
     function render() {
-      const project = loadProject();
+      // One guarded read (QA-17CA-R2-01): the project shown comes
+      // from the same read that decides whether storage is readable,
+      // so the page can never show an empty project for data it
+      // failed to read. Unreadable or invalid stored data is said
+      // plainly; the saved bytes are untouched.
+      const read = readStoredProject();
+      const project = read.project;
       if (!roomsEl || !emptyEl || !contentEl || !totalEl || !nameEl) return;
-      // Storage blocked (QA-17CA-02): say so plainly instead of
-      // showing an empty project as if nothing was ever saved. The
-      // saved bytes are untouched; only the notice is shown.
-      if (!isProjectStorageAvailable()) {
+      if (read.status === "unavailable") {
         showBackupStatus(
           "Your browser storage is unavailable — your saved project could not be read. Nothing was changed.",
+          false,
+        );
+      } else if (read.status === "invalid") {
+        showBackupStatus(
+          read.invalidReason === "corrupt"
+            ? "Your saved project could not be read — the stored data is damaged. Nothing was changed, and the stored data is still there."
+            : read.invalidReason === "unsupported-version"
+              ? "Your saved project was made by an unsupported version of HomeDIYCalc and could not be read. Nothing was changed, and the stored data is still there."
+              : `Your saved project could not be read completely — ${read.droppedItems} item${read.droppedItems === 1 ? "" : "s"} could not be loaded. Nothing was changed, and the stored data is still there.`,
           false,
         );
       }
@@ -489,27 +501,58 @@ const crumbs = [{ name: "Home", path: "/" }, { name: "My Project" }];
     // the stored project document itself, downloaded with a Blob —
     // the same pattern as the CSV handler — and nothing is uploaded
     // anywhere. An empty project still downloads as valid JSON.
-    // Storage is checked first (QA-17CA-02): when the saved project
-    // cannot be read, no fabricated empty backup is offered and no
-    // success is reported. The generated backup is validated before
-    // it is offered (QA-17CA-01): a project that genuinely exceeds a
-    // backup safety limit is never reported as successfully backed
-    // up — the user gets an explicit message and the saved project
-    // is left untouched.
+    // The backup is generated from ONE guarded read
+    // (QA-17CA-R2-01): when the saved project cannot be read, or
+    // the stored data is damaged or incomplete, no fabricated empty
+    // backup is offered and no success is reported — the raw stored
+    // bytes are preserved and the saved project is left untouched.
+    // The generated backup is validated before it is offered
+    // (QA-17CA-01): a project that genuinely exceeds the file-size
+    // limit is offered as a verbatim recovery copy instead, clearly
+    // labelled as not directly restorable.
     document.getElementById("project-backup-download")?.addEventListener("click", () => {
-      if (!isProjectStorageAvailable()) {
+      const read = readStoredProject();
+      if (read.status === "unavailable") {
         showBackupStatus(
           "Your browser storage is unavailable — your saved project could not be read, so no backup was downloaded. Your saved project was not changed.",
           false,
         );
         return;
       }
-      const project = loadProject();
-      const json = exportProjectBackup(project);
+      if (read.status === "invalid") {
+        const reason =
+          read.invalidReason === "corrupt"
+            ? "the stored data is damaged"
+            : read.invalidReason === "unsupported-version"
+              ? "it was made by an unsupported version of HomeDIYCalc"
+              : `${read.droppedItems} stored item${read.droppedItems === 1 ? "" : "s"} could not be loaded`;
+        showBackupStatus(
+          `Your saved project could not be read (${reason}), so no backup was downloaded — a backup made from the partial data would lose items. Your saved project was not changed, and the stored data is still there.`,
+          false,
+        );
+        return;
+      }
+      const project = read.project;
+      const json = read.raw ?? exportProjectBackup(project);
       const bytes = new TextEncoder().encode(json).length;
       if (bytes > PROJECT_BACKUP_MAX_FILE_BYTES) {
+        // Recovery copy (QA-17CA-R2-03): the complete stored
+        // document, verbatim. It is over the 5 MB restore limit, so
+        // it cannot be restored directly — the message says so —
+        // but the user keeps a full copy instead of a rejection.
+        // The saved project is never changed by downloading it.
+        const blob = new Blob([json], { type: "application/json;charset=utf-8" });
+        const url = URL.createObjectURL(blob);
+        const anchor = document.createElement("a");
+        anchor.href = url;
+        anchor.download = projectBackupRecoveryFilename();
+        document.body.appendChild(anchor);
+        anchor.click();
+        anchor.remove();
+        URL.revokeObjectURL(url);
+        hideBackupConfirm();
         showBackupStatus(
-          "This project is too large to download as a backup (over 5 MB — about the most a browser can store for one site). Your saved project was not changed. To back it up, split it into smaller projects or remove some items, then try again.",
+          "This project is over 5 MB, so it was downloaded as a recovery copy of your complete saved project. A recovery copy cannot be restored directly — keep it safe and contact support before deleting the project from this browser. Your saved project was not changed.",
           false,
         );
         return;
@@ -517,7 +560,7 @@ const crumbs = [{ name: "Home", path: "/" }, { name: "My Project" }];
       const validated = validateProjectBackup(json, bytes);
       if (!validated.ok) {
         showBackupStatus(
-          `This project could not be downloaded as a usable backup: ${validated.error} Your saved project was not changed. To back it up, remove some items or shorten very long text, then try again.`,
+          `This project could not be downloaded as a usable backup: ${validated.error} Your saved project was not changed.`,
           false,
         );
         return;
@@ -588,8 +631,30 @@ const crumbs = [{ name: "Home", path: "/" }, { name: "My Project" }];
       if (!restoreSession.isCurrent(generation)) return;
       pendingBackup = validated.project;
       pendingBackupGeneration = generation;
-      pendingBackupSnapshot = serializeProject(loadProject());
-      showRestoreSummary(validated.project, loadProject());
+      // One guarded read (QA-17CA-R2-01/02): the snapshot the
+      // confirmation is compared against comes from the same read
+      // that proves the current project is readable at all. When
+      // storage cannot be read, no summary is offered — confirming
+      // a restore over unreadable bytes would be a blind overwrite.
+      const current = readStoredProject();
+      if (current.status === "unavailable") {
+        showBackupStatus(
+          "Your browser storage is unavailable — your saved project could not be read, so this backup cannot be restored now. Your saved project was not changed.",
+          false,
+        );
+        backupFileEl.value = "";
+        return;
+      }
+      if (current.status === "invalid") {
+        showBackupStatus(
+          "Your saved project could not be read, so this backup cannot be restored now — restoring would overwrite data that has not been read. Your saved project was not changed.",
+          false,
+        );
+        backupFileEl.value = "";
+        return;
+      }
+      pendingBackupSnapshot = current.raw;
+      showRestoreSummary(validated.project, current.project);
       hideBackupStatus();
     });
 
@@ -603,42 +668,85 @@ const crumbs = [{ name: "Home", path: "/" }, { name: "My Project" }];
         );
         return;
       }
-      if (!isProjectStorageAvailable()) {
+      const restored = pendingBackup;
+      // One fresh guarded read (QA-17CA-R2-01/02): the saved project
+      // may have changed since the summary was shown (e.g. another
+      // tab edited it), or storage may have become unreadable.
+      // Stale consent must not silently overwrite the new state,
+      // and unreadable bytes must never be replaced blindly.
+      const current = readStoredProject();
+      if (current.status === "unavailable") {
         hideBackupConfirm();
         showBackupStatus(
-          "Restore failed — your browser storage is unavailable. Your previous project was kept.",
+          "Restore did not happen — your browser storage could not be read, so nothing was written and your saved project was not changed.",
           false,
         );
         return;
       }
-      const restored = pendingBackup;
-      // The saved project may have changed since the summary was
-      // shown (e.g. another tab edited it): stale consent must not
-      // silently overwrite the new state. Refresh the summary and
-      // require a fresh confirmation instead (QA-17CA-03).
+      if (current.status === "invalid") {
+        hideBackupConfirm();
+        showBackupStatus(
+          "Restore did not happen — your saved project could not be read, so nothing was written and your saved project was not changed.",
+          false,
+        );
+        return;
+      }
+      const currentEmpty = current.raw === null || current.raw === "";
+      const snapshotEmpty = pendingBackupSnapshot === null || pendingBackupSnapshot === "";
       if (
-        pendingBackupSnapshot !== null &&
-        serializeProject(loadProject()) !== pendingBackupSnapshot
+        currentEmpty !== snapshotEmpty ||
+        (!snapshotEmpty && current.raw !== pendingBackupSnapshot)
       ) {
-        pendingBackupSnapshot = serializeProject(loadProject());
-        showRestoreSummary(restored, loadProject());
+        pendingBackupSnapshot = current.raw;
+        showRestoreSummary(restored, current.project);
         showBackupStatus(
           "Your project changed since this backup was prepared. Review the updated summary and confirm again to restore.",
           false,
         );
         return;
       }
-      const replaced = replaceProjectFromBackup(restored);
-      hideBackupConfirm();
-      if (replaced) {
+      // The outcome is explicit (QA-17CA-R2-02): only a verified
+      // preservation may be reported as one. "Unverified" means the
+      // replacement may or may not have happened — the message says
+      // so, the confirmation stays open for a retry, and the
+      // original backup file is untouched.
+      const outcome = replaceProjectFromBackup(restored, pendingBackupSnapshot);
+      if (outcome.status === "restored") {
+        hideBackupConfirm();
         showBackupStatus(
           `Restored ${restored.items.length} item${restored.items.length === 1 ? "" : "s"} from backup "${restored.name}".`,
           true,
         );
         render();
+      } else if (outcome.status === "not-restored") {
+        if (outcome.reason === "changed") {
+          const fresh = readStoredProject();
+          if (fresh.status === "ok" || fresh.status === "empty") {
+            pendingBackupSnapshot = fresh.raw;
+            showRestoreSummary(restored, fresh.project);
+          }
+          showBackupStatus(
+            "Your project changed since this backup was prepared. Review the updated summary and confirm again to restore.",
+            false,
+          );
+        } else {
+          hideBackupConfirm();
+          showBackupStatus(
+            outcome.reason === "unreadable"
+              ? "Restore did not happen — your browser storage could not be read, so nothing was written and your saved project was not changed."
+              : "Restore did not happen — your browser storage is unavailable, so nothing was written and your saved project was not changed.",
+            false,
+          );
+        }
+      } else if (outcome.status === "failed-preserved") {
+        hideBackupConfirm();
+        showBackupStatus(
+          "Restore failed — your browser storage could not be written, and your previous project was verified still saved. Nothing was lost.",
+          false,
+        );
       } else {
         showBackupStatus(
-          "Restore failed — your browser storage may be full. Your previous project was kept.",
+          "Restore could not be verified — your browser storage became inaccessible during the restore, so it is not known whether the restore happened. Your original backup file is unchanged; check your saved project and try again if needed.",
           false,
         );
       }
