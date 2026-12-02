@@ -14,7 +14,7 @@ const crumbs = [{ name: "Home", path: "/" }, { name: "Privacy Policy" }];
 >
   <Breadcrumbs items={crumbs} />
   <h1 class="text-3xl font-extrabold tracking-tight text-slate-900 sm:text-4xl">Privacy Policy</h1>
-  <p class="mt-2 text-sm text-slate-500">Last updated: November 23, 2026.</p>
+  <p class="mt-2 text-sm text-slate-500">Last updated: December 1, 2026.</p>
   <div class="mt-6 max-w-3xl space-y-4 text-slate-700">
     <p>
       HomeDIYCalc is a fully static website operated independently by an
@@ -50,6 +50,28 @@ const crumbs = [{ name: "Home", path: "/" }, { name: "Privacy Policy" }];
       That data stays on your device. It is not transmitted anywhere, not shared with
       anyone, and not accessible to us. Clearing your browser data deletes it. Nothing is
       saved unless you click save.
+    </p>
+    <p>
+      From the My Project page you can download a backup of a saved project as a JSON
+      file, and restore a backup from the same page. The backup file is created and
+      read entirely in your browser: it is never uploaded, sent, or shared with us or
+      anyone else, and there is no account or server that could receive it. The file
+      contains your project name, item labels, quantities, and any prices you entered,
+      so keep it somewhere safe and delete it after restoring if you share the device.
+      A file that is not a valid HomeDIYCalc backup is refused and your saved project
+      is left unchanged. Fields the app does not recognize are ignored when a backup
+      is restored; only the project data the app supports is kept. A backup is made
+      from a single guarded read of your saved project: if your browser storage
+      cannot be read, or the stored data is damaged or incomplete, no backup is
+      offered rather than a partial or empty one. Backups are limited only by file
+      size (5 MB, about the most a browser stores for one site): any project the app
+      can save can be backed up and restored, with no per-field limits. A project
+      over that size can still be downloaded as a complete recovery copy of the
+      stored data, clearly labelled as not directly restorable. Restoring replaces
+      your saved project only after you confirm, and only when the saved project
+      has not changed since the summary was shown; if the restore cannot be
+      completed or verified, the page says so plainly instead of claiming your
+      previous project was kept.
     </p>
     <h2 class="pt-2 text-xl font-bold text-slate-900">4. Cookies and tracking</h2>
     <p>
