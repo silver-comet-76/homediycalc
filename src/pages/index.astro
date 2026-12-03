@@ -68,6 +68,34 @@ const featured = featuredSlugs
       entry !== undefined,
   );
 
+// The five landscaping calculators shipped in Phase 17B2, resolved by
+// slug from the registry (no hard-coded URLs), with short display names
+// for the wrapping "New in Landscaping" row under Featured.
+const landscapingSlugs = [
+  "sand-calculator",
+  "raised-bed-soil-calculator",
+  "sod-calculator",
+  "lawn-seed-calculator",
+  "fence-calculator",
+];
+const landscapingShortNames: Record<string, string> = {
+  "sand-calculator": "Sand",
+  "raised-bed-soil-calculator": "Raised Bed Soil",
+  "sod-calculator": "Sod / Turf",
+  "lawn-seed-calculator": "Lawn Seed",
+  "fence-calculator": "Fence",
+};
+const landscapingNew = landscapingSlugs
+  .map((slug) => {
+    const calc = getCalculator(slug);
+    const shortName = landscapingShortNames[slug];
+    return calc && shortName ? { calc, shortName } : undefined;
+  })
+  .filter(
+    (entry): entry is { calc: CalculatorMeta; shortName: string } =>
+      entry !== undefined,
+  );
+
 // Visual identity per category: a distinct soft tint for the tile (and
 // the featured icon chip) plus a matching saturated icon color, so a
 // project type is recognizable by color and icon, not only by its name.
@@ -323,13 +351,28 @@ const faqs = [
         See all 31 calculators →
       </a>
     </p>
-    <p class="mt-3 text-sm text-slate-600">
-      New:{" "}
-      <a href="/calculators/stair-calculator/" class="font-semibold underline">
-        Stair Calculator
-      </a>{" "}
-      — rise, run &amp; stringer length for a straight staircase.
-    </p>
+    <div class="mt-3 text-sm text-slate-600">
+      <p>
+        New:{" "}
+        <a href="/calculators/stair-calculator/" class="font-semibold underline">
+          Stair Calculator
+        </a>{" "}
+        — rise, run &amp; stringer length for a straight staircase.
+      </p>
+      <p class="mt-1">
+        New in Landscaping:{" "}
+        {
+          landscapingNew.map(({ calc, shortName }, i) => (
+            <span>
+              {i > 0 && <span aria-hidden="true"> · </span>}
+              <a href={calc.url} class="inline-block py-0.5 font-semibold underline">
+                {shortName}
+              </a>
+            </span>
+          ))
+        }
+      </p>
+    </div>
   </section>
 
   {/* My Project — the shopping list planner, promoted on the homepage
