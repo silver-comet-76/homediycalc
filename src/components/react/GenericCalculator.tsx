@@ -13,7 +13,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { NumberInput, ResultPanel, UnitToggle, type UnitSystem } from "./CalculatorInputs";
 import type { CalculatorConfig, CalcOutput, FieldSpec, ModeSpec } from "./CalculatorConfig";
-import { costShoppingListLine } from "./CalculatorConfig";
+import { costShoppingListLine, resolveResultNote } from "./CalculatorConfig";
 import {
   convertArea,
   convertCoverage,
@@ -484,10 +484,7 @@ export function GenericCalculator({ slug, calculatorName }: GenericCalculatorPro
               ]
             : result.rows
         }
-        note={
-          result.note ??
-          "Package quantities are always rounded up — you are never told to buy less than you need."
-        }
+        note={resolveResultNote(config, result)}
         shoppingList={shoppingList}
         onCopyShoppingList={copyShoppingList}
         heroFirstRow={cplus}

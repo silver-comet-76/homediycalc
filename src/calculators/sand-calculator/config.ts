@@ -7,7 +7,7 @@
  */
 
 import type { CalculatorConfig } from "../../components/react/CalculatorConfig";
-import { opt, req } from "../../components/react/CalculatorConfig";
+import { DEFAULT_RESULT_NOTE, opt, req } from "../../components/react/CalculatorConfig";
 import { calculateSand, calculateSandCoverage } from "../../lib/formulas/sand";
 import { cubicFeetToCubicYards, kilogramsToTonnes } from "../../lib/units";
 import { formatNumber } from "../../lib/validation";
@@ -21,9 +21,6 @@ const fmt = (n: number, d = 2) => formatNumber(n, d);
  * means bulk.
  */
 const PURCHASE_BAGS = 1;
-
-const PURCHASE_NOTE =
-  "Package quantities are always rounded up — you are never told to buy less than you need.";
 
 function sandOutput(volumeFt3: number, v: Record<string, number>, present: Set<string>) {
   // opt, not req: the lookup-table recompute passes no purchase
@@ -104,8 +101,8 @@ function sandOutput(volumeFt3: number, v: Record<string, number>, present: Set<s
       : [`Sand (bulk): ${r.orderYd3} yd³ (about ${fmt(r.orderWeightTons)} tons (US short tons))`],
     costUsd: r.costUsd,
     note: isBags
-      ? `Buy bulk or bags, not both — the shopping list contains only the bags. ${PURCHASE_NOTE}`
-      : `Buy bulk or bags, not both — the shopping list contains only the bulk order. ${PURCHASE_NOTE}`,
+      ? `Buy bulk or bags, not both — the shopping list contains only the bags. ${DEFAULT_RESULT_NOTE}`
+      : `Buy bulk or bags, not both — the shopping list contains only the bulk order. ${DEFAULT_RESULT_NOTE}`,
     workedLine,
   };
 }

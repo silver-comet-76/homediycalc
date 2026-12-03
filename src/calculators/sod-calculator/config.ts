@@ -6,7 +6,7 @@
  */
 
 import type { CalculatorConfig } from "../../components/react/CalculatorConfig";
-import { opt, req } from "../../components/react/CalculatorConfig";
+import { DEFAULT_RESULT_NOTE, opt, req } from "../../components/react/CalculatorConfig";
 import { calculateSod } from "../../lib/formulas/sod";
 import { formatNumber } from "../../lib/validation";
 
@@ -19,9 +19,6 @@ const fmt = (n: number, d = 2) => formatNumber(n, d);
  * means pallets.
  */
 const PURCHASE_ROLLS = 1;
-
-const PURCHASE_NOTE =
-  "Package quantities are always rounded up — you are never told to buy less than you need.";
 
 function sodOutput(
   grossAreaFt2: number,
@@ -99,8 +96,8 @@ function sodOutput(
         ],
     costUsd: r.costUsd,
     note: isRolls
-      ? `Buy rolls or pallets, not both — the shopping list contains only the rolls. ${PURCHASE_NOTE}`
-      : `Buy rolls or pallets, not both — the shopping list contains only the pallets. ${PURCHASE_NOTE}`,
+      ? `Buy rolls or pallets, not both — the shopping list contains only the rolls. ${DEFAULT_RESULT_NOTE}`
+      : `Buy rolls or pallets, not both — the shopping list contains only the pallets. ${DEFAULT_RESULT_NOTE}`,
     workedLine:
       `${areaWorkedLine} × ${fmt(100 + req(v, "waste"), 0)}% = ${fmt(r.adjustedAreaFt2, 0)} ft²; ` +
       `rolls ${fmt(r.adjustedAreaFt2, 0)} ÷ ${fmt(req(v, "rollCoverage"), 0)} = ${r.rolls}; ` +

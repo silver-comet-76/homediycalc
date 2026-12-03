@@ -129,34 +129,44 @@ describe("registry related graph (Phase 17B-1, A1–A4)", () => {
     }
   });
 
-  it("has the exact indegrees the A1–A4 swaps and the Phase 17B2 graph produce", () => {
+  it("has the exact indegrees the A1–A4 swaps, the Phase 17B2 graph, and the Day 3 audit (H1/M3) produce", () => {
     // A1: Gravel -> Paver (Mulch 2 -> 1). A2: Board Foot -> Stair (Flooring 6 -> 5).
     // A3: Drywall -> Primer (Square Footage 11 -> 10). A4: Wallpaper -> Drywall (Square Footage 10 -> 9).
     // Phase 17B2: Gravel -> Sand, Paver -> Sand, Topsoil -> Raised Bed/Sod/Lawn Seed,
     // Concrete Bags -> Fence, plus the five new calculators' own edges
     // (Square Footage 9 -> 11, Topsoil 3 -> 7, Paver 1 -> 2, Cubic Yard 4 -> 2,
     // Tile 8 -> 7, Mortar 2 -> 1, Concrete Bags 3 -> 4, Gravel 5 -> 6, Concrete 6 -> 7).
+    // Day 3 (H1/M3): Gravel/Sand/Topsoil -> Cubic Yard (Topsoil 7 -> 4, Lawn Seed 2 -> 1,
+    // Cubic Yard 2 -> 5); Paver -> Fence (Fence 1 -> 2); Square Footage -> Stair
+    // (Tile 7 -> 6, Stair 1 -> 2).
     expect(indegree("paver-calculator")).toBe(2);
-    expect(indegree("stair-calculator")).toBe(1);
+    expect(indegree("stair-calculator")).toBe(2);
+    expect(indegree("fence-calculator")).toBe(2);
+    expect(indegree("lawn-seed-calculator")).toBe(1);
     expect(indegree("mulch-calculator")).toBe(1);
     expect(indegree("flooring-calculator")).toBe(5);
     expect(indegree("primer-calculator")).toBe(3);
     expect(indegree("drywall-calculator")).toBe(4);
     expect(indegree("square-footage-calculator")).toBe(11);
-    expect(indegree("topsoil-calculator")).toBe(7);
-    expect(indegree("cubic-yard-calculator")).toBe(2);
-    expect(indegree("tile-calculator")).toBe(7);
+    expect(indegree("topsoil-calculator")).toBe(4);
+    expect(indegree("cubic-yard-calculator")).toBe(5);
+    expect(indegree("tile-calculator")).toBe(6);
     expect(indegree("mortar-calculator")).toBe(1);
     expect(indegree("concrete-bags-calculator")).toBe(4);
     expect(indegree("gravel-calculator")).toBe(6);
     expect(indegree("concrete-calculator")).toBe(7);
   });
 
-  it("has the exact A1–A4 related arrays (Gravel rewired by Phase 17B2)", () => {
+  it("has the exact A1–A4 related arrays (Gravel rewired by Phase 17B2, Day 3 audit H1/M3)", () => {
     expect(getCalculator("gravel-calculator")?.related).toEqual([
-      "topsoil-calculator",
+      "cubic-yard-calculator",
       "sand-calculator",
       "paver-calculator",
+    ]);
+    expect(getCalculator("square-footage-calculator")?.related).toEqual([
+      "cubic-feet-calculator",
+      "flooring-calculator",
+      "stair-calculator",
     ]);
     expect(getCalculator("board-foot-calculator")?.related).toEqual([
       "cubic-feet-calculator",
@@ -173,16 +183,16 @@ describe("registry related graph (Phase 17B-1, A1–A4)", () => {
       "drywall-calculator",
       "primer-calculator",
     ]);
-    // Phase 17B2 rewiring and the five new calculators' arrays.
+    // Phase 17B2 rewiring and the five new calculators' arrays, as rewired by Day 3 (H1/M3).
     expect(getCalculator("paver-calculator")?.related).toEqual([
       "sand-calculator",
       "gravel-calculator",
-      "topsoil-calculator",
+      "fence-calculator",
     ]);
     expect(getCalculator("topsoil-calculator")?.related).toEqual([
       "raised-bed-soil-calculator",
       "sod-calculator",
-      "lawn-seed-calculator",
+      "cubic-yard-calculator",
     ]);
     expect(getCalculator("concrete-bags-calculator")?.related).toEqual([
       "concrete-calculator",
@@ -192,7 +202,7 @@ describe("registry related graph (Phase 17B-1, A1–A4)", () => {
     expect(getCalculator("sand-calculator")?.related).toEqual([
       "gravel-calculator",
       "paver-calculator",
-      "topsoil-calculator",
+      "cubic-yard-calculator",
     ]);
     expect(getCalculator("raised-bed-soil-calculator")?.related).toEqual([
       "topsoil-calculator",

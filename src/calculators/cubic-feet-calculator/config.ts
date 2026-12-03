@@ -21,6 +21,7 @@ export const cubicFeetConfig: CalculatorConfig = {
   slug: "cubic-feet-calculator",
   designCplus: true,
   heroResultLabel: "Cubic feet",
+  hasPackageQuantities: false,
   lookupTable: {
     note: "Rectangular boxes only — volume is length × width × height.",
     headers: [

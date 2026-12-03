@@ -140,7 +140,7 @@ export const CALCULATORS: CalculatorMeta[] = [
     seoTitle: "Square Footage Calculator — Room & Floor Area | HomeDIYCalc",
     seoDescription:
       "Calculate the square footage of any room or area. Rectangle, circle, and triangle shapes, in square feet and square meters.",
-    related: ["cubic-feet-calculator", "flooring-calculator", "tile-calculator"],
+    related: ["cubic-feet-calculator", "flooring-calculator", "stair-calculator"],
     summary: "Works out the area of a room or space in square feet and square meters.",
   },
   {
@@ -167,7 +167,7 @@ export const CALCULATORS: CalculatorMeta[] = [
     seoTitle: "Gravel Calculator — Cubic Yards & Tons | HomeDIYCalc",
     seoDescription:
       "Calculate how much gravel you need in cubic yards and tons. Enter area and depth — get an order amount for driveways and paths.",
-    related: ["topsoil-calculator", "sand-calculator", "paver-calculator"],
+    related: ["cubic-yard-calculator", "sand-calculator", "paver-calculator"],
     summary: "Works out gravel volume in cubic yards and weight in tons from area and depth.",
   },
   {
@@ -303,7 +303,7 @@ export const CALCULATORS: CalculatorMeta[] = [
     seoTitle: "Paver Calculator — Patio & Driveway Pavers | HomeDIYCalc",
     seoDescription:
       "Calculate how many pavers you need for a patio or walkway. Enter area and paver size — get counts with waste included.",
-    related: ["sand-calculator", "gravel-calculator", "topsoil-calculator"],
+    related: ["sand-calculator", "gravel-calculator", "fence-calculator"],
     summary: "Works out paver counts for patios and walkways from area and paver size.",
   },
   {
@@ -316,7 +316,7 @@ export const CALCULATORS: CalculatorMeta[] = [
     seoTitle: "Topsoil Calculator — Cubic Yards & Tons | HomeDIYCalc",
     seoDescription:
       "Calculate how much topsoil you need in cubic yards and tons. Enter area and depth — get an order amount for lawns and beds.",
-    related: ["raised-bed-soil-calculator", "sod-calculator", "lawn-seed-calculator"],
+    related: ["raised-bed-soil-calculator", "sod-calculator", "cubic-yard-calculator"],
     summary: "Works out topsoil volume in cubic yards and weight in tons from area and depth.",
   },
   {
@@ -476,7 +476,7 @@ export const CALCULATORS: CalculatorMeta[] = [
     seoTitle: "Sand Calculator — Cubic Yards, Tons & Bags | HomeDIYCalc",
     seoDescription:
       "Calculate how much sand you need in cubic yards and tons. Enter area and depth — get an order amount for sandboxes, pool bases, and fill.",
-    related: ["gravel-calculator", "paver-calculator", "topsoil-calculator"],
+    related: ["gravel-calculator", "paver-calculator", "cubic-yard-calculator"],
     summary:
       "Works out sand volume in cubic yards and weight in tons from area and depth, with bag counts.",
   },

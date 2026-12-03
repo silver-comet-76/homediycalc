@@ -127,6 +127,32 @@ export interface CalcOutput {
 }
 
 /**
+ * Default note shown under the results. It is only true for calculators
+ * whose results include package quantities rounded up to whole
+ * purchasable units (bags, gallons, sheets, …). Pure-measurement
+ * calculators (Square Footage, Cubic Yard, Cubic Feet, Board Foot, Stair)
+ * set `hasPackageQuantities: false` on their config, so this note is
+ * suppressed for them instead of stating something false (Day 3 audit H2).
+ */
+export const DEFAULT_RESULT_NOTE =
+  "Package quantities are always rounded up — you are never told to buy less than you need.";
+
+/**
+ * Resolve the note shown under a calculator's results. A note the
+ * calculator's own compute returned (e.g. Paint's primer pointer) always
+ * wins; otherwise the default note shows only when the calculator has
+ * package quantities, and nothing shows on pure-measurement pages.
+ */
+export function resolveResultNote(
+  config: CalculatorConfig,
+  result: CalcOutput,
+): string | LinkedText | undefined {
+  if (result.note !== undefined) return result.note;
+  if (config.hasPackageQuantities === false) return undefined;
+  return DEFAULT_RESULT_NOTE;
+}
+
+/**
  * The shopping-list cost line for a compute result, or undefined when
  * no cost is shown. A partial cost keeps its own label and says what
  * it excludes, so a copied list never presents a bricks-only figure
@@ -251,4 +277,14 @@ export interface CalculatorConfig {
    * sets it on all 31 calculators.
    */
   heroResultLabel?: string;
+  /**
+   * True when this calculator's results include package quantities
+   * rounded up to whole purchasable units (bags, gallons, sheets, …).
+   * Defaults to true. Pure-measurement calculators (Square Footage,
+   * Cubic Yard, Cubic Feet, Board Foot, Stair) set this to false so
+   * the default "Package quantities are always rounded up" note is
+   * suppressed on their pages, where it would be false (Day 3 audit H2).
+   * A calculator's own `result.note` still shows regardless of this flag.
+   */
+  hasPackageQuantities?: boolean;
 }
