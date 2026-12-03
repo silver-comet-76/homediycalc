@@ -109,6 +109,23 @@ describe("Direction C+ Stage 2 flags", () => {
     expect(mustGetConfig("fence-calculator").diagram).toBe("fence");
   });
 
+  it("paint shows the room diagram with its Room dimensions inputs, not the wall diagram", () => {
+    // Phase 18 Day 4 pilot: the room diagram lives inside the island
+    // beside the inputs (inputDiagram on the mode), so the guide
+    // section carries no diagram for Paint anymore.
+    const paint = mustGetConfig("paint-calculator");
+    expect(paint.diagram).toBeUndefined();
+    expect(paint.modes.find((m) => m.id === "room")?.inputDiagram).toBe("room");
+    expect(paint.modes.find((m) => m.id === "area")?.inputDiagram).toBeUndefined();
+  });
+
+  it("no other calculator sets an input diagram (Paint pilot only)", () => {
+    const withDiagram = Object.values(CALCULATOR_CONFIGS)
+      .filter((c) => c.modes.some((m) => m.inputDiagram !== undefined))
+      .map((c) => c.slug);
+    expect(withDiagram).toEqual(["paint-calculator"]);
+  });
+
   it("collapses the long chapters and keeps the safety / worked-example chapters expanded", () => {
     const collapsed: Record<Slug, string[]> = {
       "concrete-calculator": [

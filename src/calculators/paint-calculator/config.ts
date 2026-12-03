@@ -72,7 +72,6 @@ export const paintConfig: CalculatorConfig = {
       ["20 × 20 ft room", "589 ft²", "3.37 gal", "4 gal"],
     ],
   },
-  diagram: "wall",
   defaultMode: "room",
   formula:
     "Net area = wall area − doors and windows. Paint = net area × coats ÷ coverage. " +
@@ -233,6 +232,7 @@ export const paintConfig: CalculatorConfig = {
     {
       id: "room",
       label: "Room dimensions",
+      inputDiagram: "room",
       fields: [
         {
           id: "length",

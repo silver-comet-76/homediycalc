@@ -117,6 +117,7 @@ class PageParser(HTMLParser):
         super().__init__()
         self.title = ""
         self._in_title = False
+        self._in_head = False
         self.description = None
         self.canonical = None
         self.noindex = False
@@ -133,7 +134,14 @@ class PageParser(HTMLParser):
 
     def handle_starttag(self, tag, attrs):
         a = dict(attrs)
-        if tag == "title":
+        if tag == "head":
+            self._in_head = True
+        # Only a <title> inside <head> is the document title. An SVG
+        # <title> is the diagram's accessible name (e.g. the Paint room
+        # diagram's "Room diagram") and must not be mistaken for it —
+        # before this guard it appended to the Paint title and tripped
+        # the <= 65 chars check (Day 4).
+        if tag == "title" and self._in_head:
             self._in_title = True
         elif tag == "meta":
             if a.get("name") == "description":
@@ -173,6 +181,9 @@ class PageParser(HTMLParser):
             self._json_ld_buf += data
 
     def handle_endtag(self, tag):
+        if tag == "head":
+            self._in_head = False
+            self._in_title = False
         if tag == "title":
             self._in_title = False
         if tag == "script" and self._in_json_ld:
