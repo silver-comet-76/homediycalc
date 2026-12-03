@@ -132,6 +132,21 @@ test("homepage Stair line and hub headings link (D1, E1–E6)", async ({ page })
   }
 });
 
+test("homepage New in Landscaping row links the five Phase 17B2 calculators", async ({ page }) => {
+  await page.goto("/");
+  const row = page.locator("p", { hasText: "New in Landscaping:" });
+  await expect(row).toBeVisible();
+  for (const [name, href] of [
+    ["Sand", "/calculators/sand-calculator/"],
+    ["Raised Bed Soil", "/calculators/raised-bed-soil-calculator/"],
+    ["Sod / Turf", "/calculators/sod-calculator/"],
+    ["Lawn Seed", "/calculators/lawn-seed-calculator/"],
+    ["Fence", "/calculators/fence-calculator/"],
+  ] as const) {
+    await expect(row.getByRole("link", { name })).toHaveAttribute("href", href);
+  }
+});
+
 test("How We Calculate links the Stair Calculator (F1)", async ({ page }) => {
   await page.goto("/how-we-calculate/");
   await expect(page.getByRole("link", { name: "Stair Calculator" })).toHaveAttribute(
