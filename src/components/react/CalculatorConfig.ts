@@ -146,6 +146,17 @@ export interface ModeSpec {
   label: string;
   fields: FieldSpec[];
   /**
+   * Labeled SVG diagram shown with this mode's inputs, inside the
+   * island (Phase 18 Day 4 pilot: the Paint room mode). Unlike
+   * `diagram` (rendered once in the "How to measure" guide), an input
+   * diagram sits next to the fields, so it follows the active mode
+   * and can highlight the field being edited. Only "room" exists so
+   * far; later kinds get their own React diagram component — the
+   * guide-section diagrams in MeasurementDiagram.astro are a separate
+   * system and are not reused here.
+   */
+  inputDiagram?: "room";
+  /**
    * Pure calculation for this mode. `values` holds canonical numbers
    * (feet / square feet / cubic feet / US gallons / square feet per
    * gallon, or raw numbers for number/count/percent/price fields);
