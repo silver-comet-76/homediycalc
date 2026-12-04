@@ -8,7 +8,7 @@
  */
 
 import type { CalculatorConfig } from "../../components/react/CalculatorConfig";
-import { opt, req } from "../../components/react/CalculatorConfig";
+import { DEFAULT_RESULT_NOTE, opt, req } from "../../components/react/CalculatorConfig";
 import { calculateRaisedBedSoil } from "../../lib/formulas/raised-bed-soil";
 import { formatNumber } from "../../lib/validation";
 
@@ -22,9 +22,6 @@ const fmt = (n: number, d = 2) => formatNumber(n, d);
  */
 const PURCHASE_BULK = 1;
 const PURCHASE_COMPONENTS = 2;
-
-const PURCHASE_NOTE =
-  "Package quantities are always rounded up — you are never told to buy less than you need.";
 
 function raisedBedOutput(
   soilFt3: number,
@@ -82,10 +79,10 @@ function raisedBedOutput(
       ? [`Raised bed soil (bulk): ${r.orderYd3} yd³`]
       : [`Raised bed soil bags (${fmt(req(v, "bagSize"), 2)} ft³ each): ${r.bags}`];
   const note = isComponents
-    ? `Buy one form, not all three — the shopping list contains only the three mix components. The parts have no prices, so no cost is shown for this choice. ${PURCHASE_NOTE}`
+    ? `Buy one form, not all three — the shopping list contains only the three mix components. The parts have no prices, so no cost is shown for this choice. ${DEFAULT_RESULT_NOTE}`
     : isBulk
-      ? `Buy one form, not all three — the shopping list contains only the bulk order. ${PURCHASE_NOTE}`
-      : `Buy one form, not all three — the shopping list contains only the bags. ${PURCHASE_NOTE}`;
+      ? `Buy one form, not all three — the shopping list contains only the bulk order. ${DEFAULT_RESULT_NOTE}`
+      : `Buy one form, not all three — the shopping list contains only the bags. ${DEFAULT_RESULT_NOTE}`;
   return {
     ...(warnings && warnings.length > 0 ? { warnings } : {}),
     rows: [

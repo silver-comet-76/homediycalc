@@ -15,6 +15,7 @@ export const stairConfig: CalculatorConfig = {
   slug: "stair-calculator",
   designCplus: true,
   heroResultLabel: "Risers",
+  hasPackageQuantities: false,
   diagram: "stair",
   lookupTable: {
     note: "Assumes a 10.5 in tread depth and a 7.75 in maximum riser height (IRC R311.7.5.1/R311.7.5.2).",
