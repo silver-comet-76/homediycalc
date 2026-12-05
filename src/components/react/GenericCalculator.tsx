@@ -13,6 +13,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { NumberInput, ResultPanel, UnitToggle, type UnitSystem } from "./CalculatorInputs";
 import { RoomDiagram } from "./RoomDiagram";
+import { TileDiagram } from "./TileDiagram";
 import type { CalculatorConfig, CalcOutput, FieldSpec, ModeSpec } from "./CalculatorConfig";
 import { costShoppingListLine, resolveResultNote } from "./CalculatorConfig";
 import {
@@ -655,11 +656,15 @@ export function GenericCalculator({ slug, calculatorName }: GenericCalculatorPro
           </fieldset>
         ) : null}
 
-        {mode.inputDiagram === "room" ? (
+        {mode.inputDiagram ? (
           <div className="mt-5 grid gap-4 lg:grid-cols-[minmax(0,1fr)_300px]">
             <div className="order-2 grid gap-4 sm:grid-cols-2 lg:order-1">{fields}</div>
             <div className="order-1 lg:order-2">
-              <RoomDiagram highlight={focusedField} />
+              {mode.inputDiagram === "tile" ? (
+                <TileDiagram highlight={focusedField} />
+              ) : (
+                <RoomDiagram highlight={focusedField} />
+              )}
             </div>
           </div>
         ) : (
