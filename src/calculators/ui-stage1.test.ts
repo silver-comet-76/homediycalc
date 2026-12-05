@@ -119,11 +119,22 @@ describe("Direction C+ Stage 2 flags", () => {
     expect(paint.modes.find((m) => m.id === "area")?.inputDiagram).toBeUndefined();
   });
 
-  it("no other calculator sets an input diagram (Paint pilot only)", () => {
+  it("tile shows the tile diagram with its Room dimensions inputs, not the area diagram", () => {
+    // Phase 18 Day 6: second in the diagram rollout after the Paint
+    // pilot — the labeled tile diagram lives inside the island beside
+    // the inputs, so the guide section carries no diagram for Tile.
+    const tile = mustGetConfig("tile-calculator");
+    expect(tile.diagram).toBeUndefined();
+    expect(tile.modes.find((m) => m.id === "dimensions")?.inputDiagram).toBe("tile");
+    expect(tile.modes.find((m) => m.id === "area")?.inputDiagram).toBeUndefined();
+  });
+
+  it("no other calculator sets an input diagram (Paint + Tile only)", () => {
     const withDiagram = Object.values(CALCULATOR_CONFIGS)
       .filter((c) => c.modes.some((m) => m.inputDiagram !== undefined))
-      .map((c) => c.slug);
-    expect(withDiagram).toEqual(["paint-calculator"]);
+      .map((c) => c.slug)
+      .sort();
+    expect(withDiagram).toEqual(["paint-calculator", "tile-calculator"]);
   });
 
   it("collapses the long chapters and keeps the safety / worked-example chapters expanded", () => {

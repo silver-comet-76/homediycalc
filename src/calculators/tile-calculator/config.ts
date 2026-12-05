@@ -63,7 +63,6 @@ export const tileConfig: CalculatorConfig = {
       ["15 × 20 ft room", "300 ft²", "324 tiles", "33 boxes"],
     ],
   },
-  diagram: "area",
   defaultMode: "dimensions",
   formula:
     "Tiles = area × (1 + waste%) ÷ area per tile, rounded up. " +
@@ -243,6 +242,7 @@ export const tileConfig: CalculatorConfig = {
     {
       id: "dimensions",
       label: "Room dimensions",
+      inputDiagram: "tile",
       fields: [
         {
           id: "length",
