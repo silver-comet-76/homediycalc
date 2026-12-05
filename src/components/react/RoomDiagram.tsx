@@ -91,10 +91,16 @@ const LABELS: LabelDef[] = [
     id: "windows",
     text: "Windows",
     x: 130,
-    y: 48,
+    // Baseline 66 (was 48): the label's box (y 35–52) overlapped the
+    // "Floor plan" caption's box (y 34–49) by ~6 px, rendering as
+    // "Floor plaWindows" on the live page. Nudged down 18 px so its box
+    // (y 53–70) clears the caption with a ~4 px gap; still centred on
+    // the window in the top wall (x 105–155) and clear of the door
+    // swing arc below (starts y 76).
+    y: 66,
     fontSize: 12,
     dimension: false,
-    pill: { x: 102, y: 33, w: 56, h: 20 },
+    pill: { x: 102, y: 51, w: 56, h: 20 },
   },
 ];
 

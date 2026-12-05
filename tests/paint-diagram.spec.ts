@@ -39,6 +39,39 @@ test("paint: room diagram renders with all five input labels beside the Room dim
   await expect(page.getByText("3 gal").first()).toBeVisible();
 });
 
+test("paint: Windows label does not overlap the Floor plan caption", async ({ page }) => {
+  // Regression test for the live "Floor plaWindows" overlap (2026-12-04):
+  // the Windows label's box used to intersect the caption's box by ~6 px.
+  // boundingBox() is in rendered CSS pixels; both boxes scale together,
+  // so the no-intersection check is scale-invariant.
+  await page.goto("/calculators/paint-calculator/");
+  await expect(page.locator("[data-hydrated='true']")).toBeVisible();
+  const diagram = page.getByTestId("room-diagram");
+  const windows = diagram.locator('[data-diagram-label="Windows"]');
+  const caption = diagram.locator("text", { hasText: "Floor plan" });
+  await expect(windows).toBeVisible();
+  await expect(caption).toBeVisible();
+  const wBox = await windows.boundingBox();
+  const cBox = await caption.boundingBox();
+  expect(wBox, "Windows label has no bounding box").not.toBeNull();
+  expect(cBox, "Floor plan caption has no bounding box").not.toBeNull();
+  if (wBox && cBox) {
+    const overlapX = Math.max(
+      0,
+      Math.min(cBox.x + cBox.width, wBox.x + wBox.width) - Math.max(cBox.x, wBox.x),
+    );
+    const overlapY = Math.max(
+      0,
+      Math.min(cBox.y + cBox.height, wBox.y + wBox.height) - Math.max(cBox.y, wBox.y),
+    );
+    expect(overlapX * overlapY, "Windows label overlaps the Floor plan caption").toBe(0);
+    // The label sits below the caption: at least 1 rendered px of gap.
+    expect(wBox.y, "Windows label is not below the Floor plan caption").toBeGreaterThan(
+      cBox.y + cBox.height + 1,
+    );
+  }
+});
+
 test("paint: focusing a Room dimensions field highlights its diagram label", async ({ page }) => {
   await page.goto("/calculators/paint-calculator/");
   await expect(page.locator("[data-hydrated='true']")).toBeVisible();
