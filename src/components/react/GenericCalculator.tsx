@@ -14,6 +14,7 @@ import { useEffect, useMemo, useState } from "react";
 import { NumberInput, ResultPanel, UnitToggle, type UnitSystem } from "./CalculatorInputs";
 import { RoomDiagram } from "./RoomDiagram";
 import { TileDiagram } from "./TileDiagram";
+import { SlabDiagram } from "./SlabDiagram";
 import type { CalculatorConfig, CalcOutput, FieldSpec, ModeSpec } from "./CalculatorConfig";
 import { costShoppingListLine, resolveResultNote } from "./CalculatorConfig";
 import {
@@ -662,6 +663,8 @@ export function GenericCalculator({ slug, calculatorName }: GenericCalculatorPro
             <div className="order-1 lg:order-2">
               {mode.inputDiagram === "tile" ? (
                 <TileDiagram highlight={focusedField} />
+              ) : mode.inputDiagram === "slab" ? (
+                <SlabDiagram highlight={focusedField} />
               ) : (
                 <RoomDiagram highlight={focusedField} />
               )}

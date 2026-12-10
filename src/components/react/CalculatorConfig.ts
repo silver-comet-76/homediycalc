@@ -177,12 +177,13 @@ export interface ModeSpec {
    * `diagram` (rendered once in the "How to measure" guide), an input
    * diagram sits next to the fields, so it follows the active mode
    * and can highlight the field being edited. "room" is the Paint
-   * pilot (Day 4), "tile" the Tile rollout (Day 6); each kind gets
+   * pilot (Day 4), "tile" the Tile rollout (Day 6), "slab" the
+   * Concrete Slab rollout (Day 8); each kind gets
    * its own React diagram component — the guide-section diagrams in
    * MeasurementDiagram.astro are a separate system and are not
    * reused here.
    */
-  inputDiagram?: "room" | "tile";
+  inputDiagram?: "room" | "tile" | "slab";
   /**
    * Pure calculation for this mode. `values` holds canonical numbers
    * (feet / square feet / cubic feet / US gallons / square feet per
