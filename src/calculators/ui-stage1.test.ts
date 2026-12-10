@@ -129,12 +129,26 @@ describe("Direction C+ Stage 2 flags", () => {
     expect(tile.modes.find((m) => m.id === "area")?.inputDiagram).toBeUndefined();
   });
 
-  it("no other calculator sets an input diagram (Paint + Tile only)", () => {
+  it("concrete slab shows the slab diagram with its Slab inputs, not the volume diagram", () => {
+    // Phase 18 Day 8: third in the diagram rollout after Paint and
+    // Tile — the labeled slab diagram lives inside the island beside
+    // the inputs, so the guide section carries no diagram for the
+    // Concrete Slab Calculator.
+    const slab = mustGetConfig("concrete-slab-calculator");
+    expect(slab.diagram).toBeUndefined();
+    expect(slab.modes.find((m) => m.id === "slab")?.inputDiagram).toBe("slab");
+  });
+
+  it("no other calculator sets an input diagram (Paint + Tile + Concrete Slab only)", () => {
     const withDiagram = Object.values(CALCULATOR_CONFIGS)
       .filter((c) => c.modes.some((m) => m.inputDiagram !== undefined))
       .map((c) => c.slug)
       .sort();
-    expect(withDiagram).toEqual(["paint-calculator", "tile-calculator"]);
+    expect(withDiagram).toEqual([
+      "concrete-slab-calculator",
+      "paint-calculator",
+      "tile-calculator",
+    ]);
   });
 
   it("collapses the long chapters and keeps the safety / worked-example chapters expanded", () => {

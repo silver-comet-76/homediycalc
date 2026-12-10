@@ -85,7 +85,6 @@ export const concreteSlabConfig: CalculatorConfig = {
       ],
     ],
   },
-  diagram: "volume",
   defaultMode: "slab",
   formula:
     "Volume (ft³) = length × width × thickness, all in feet, plus the thickened edge if you enter one: " +
@@ -135,6 +134,7 @@ export const concreteSlabConfig: CalculatorConfig = {
     {
       id: "slab",
       label: "Slab",
+      inputDiagram: "slab",
       fields: [
         {
           id: "length",
